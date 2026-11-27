@@ -348,8 +348,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (runway != null) {
       final teamCount = _activeEmployeeCount;
       final teamSuffix = teamCount > 0 ? ' with a team of $teamCount' : '';
+      final runwayText =
+          runway % 1 == 0 ? '${runway.toInt()}' : runway.toStringAsFixed(1);
       insightText =
-          'At your current burn rate, ${_company!.name}$teamSuffix has $runway months of runway remaining.';
+          'At your current burn rate, ${_company!.name}$teamSuffix has $runwayText months of runway remaining.';
     } else if (availableCash > 0) {
       insightText =
           '${_company!.name} has ${_formatAmount(availableCash)} in available cash with no active burn.';
@@ -451,8 +453,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   Expanded(
                     child: StatsCard(
                       title: 'Runway',
-                      value: runway != null ? '$runway mo' : '—',
-                      trend: runway != null ? 'Based on burn' : 'No runway data',
+                      value: runway != null
+                          ? (runway % 1 == 0
+                              ? '${runway.toInt()} mo'
+                              : '${runway.toStringAsFixed(1)} mo')
+                          : (availableCash > 0 ? '∞' : '—'),
+                      trend: runway != null
+                          ? 'Based on burn'
+                          : (availableCash > 0
+                              ? 'No active burn'
+                              : 'No runway data'),
                       isPositive: runway != null ? runway > 6 : true,
                       isHighlighted: true,
                       onTap: () async {

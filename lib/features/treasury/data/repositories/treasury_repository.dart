@@ -3,6 +3,7 @@ import '../../../../core/network/api_exceptions.dart';
 import '../../domain/models/treasury_investment.dart';
 import '../../domain/models/market_quote.dart';
 import '../../domain/models/treasury_portfolio_summary.dart';
+import '../../domain/models/safe_investment_recommendation.dart';
 import '../../domain/repositories/treasury_repository_interface.dart';
 
 class TreasuryRepository implements ITreasuryRepository {
@@ -118,6 +119,28 @@ class TreasuryRepository implements ITreasuryRepository {
       );
       final map = _extractMap(response);
       return MarketQuote.fromJson(map);
+    } on ApiException {
+      rethrow;
+    } catch (e) {
+      throw UnknownException(e.toString());
+    }
+  }
+
+  @override
+  Future<InvestmentRecommendationResponse> getSafeRecommendations({
+    String riskProfile = 'conservative',
+    int horizonMonths = 12,
+  }) async {
+    try {
+      final response = await _apiClient.get(
+        '/treasury/recommendations',
+        queryParameters: {
+          'riskProfile': riskProfile,
+          'horizonMonths': horizonMonths,
+        },
+      );
+      final map = _extractMap(response);
+      return InvestmentRecommendationResponse.fromJson(map);
     } on ApiException {
       rethrow;
     } catch (e) {

@@ -18,6 +18,7 @@ import 'package:runway_iq/screens/funding_screen.dart';
 import 'package:runway_iq/screens/employees_screen.dart';
 import 'package:runway_iq/screens/expenses_screen.dart';
 import 'package:runway_iq/screens/treasury_screen.dart';
+import 'package:runway_iq/screens/safe_investment_advisor_screen.dart';
 import 'package:runway_iq/screens/main_layout.dart';
 import 'package:runway_iq/widgets/dashboard_skeleton.dart';
 import 'package:runway_iq/theme/app_theme.dart';
@@ -111,9 +112,9 @@ void main() {
     expect(find.text('Monthly Burn'), findsOneWidget);
     expect(find.text('Total Raised'), findsOneWidget);
 
-    // Runway should be empty state '—' with 'No runway data' because burn is 0
-    expect(find.text('—'), findsOneWidget);
-    expect(find.text('No runway data'), findsOneWidget);
+    // Runway displays infinity symbol '∞' with 'No active burn' when availableCash > 0 and monthlyBurn == 0
+    expect(find.text('∞'), findsOneWidget);
+    expect(find.text('No active burn'), findsOneWidget);
 
     // Monthly burn should be $0
     expect(find.text('\$0'), findsOneWidget);
@@ -296,6 +297,10 @@ void main() {
             TreasuryScreen(
               companyRepository: companyRepo,
               treasuryRepository: treasuryRepo,
+            ),
+            SafeInvestmentAdvisorScreen(
+              treasuryRepository: treasuryRepo,
+              isEmbeddedTab: true,
             ),
           ],
         ),

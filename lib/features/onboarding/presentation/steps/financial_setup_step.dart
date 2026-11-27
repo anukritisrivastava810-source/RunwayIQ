@@ -5,6 +5,7 @@ import 'package:runway_iq/core/network/api_exceptions.dart';
 import 'package:runway_iq/features/company/data/repositories/company_repository.dart';
 import 'package:runway_iq/features/expense/data/repositories/expense_repository.dart';
 import 'package:runway_iq/features/expense/domain/models/expense.dart';
+import 'package:runway_iq/screens/dashboard_screen.dart';
 
 class FinancialSetupStep extends StatefulWidget {
   final OnboardingData? data;
@@ -139,6 +140,7 @@ class _FinancialSetupStepState extends State<FinancialSetupStep> {
       );
 
       await expenseRepo.createExpense(newExpense);
+      DashboardScreen.notifyDataChanged();
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

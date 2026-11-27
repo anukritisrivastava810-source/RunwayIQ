@@ -21,11 +21,11 @@ class ApiConfig {
 
     // 2. Android emulator: the host machine is reachable at 10.0.2.2
     if (!kIsWeb && Platform.isAndroid) {
-      return 'http://10.0.2.2:8000/api/v1';
+      return 'https://runwayiq-5rqt.onrender.com/api/v1';
     }
 
     // 3. Web, macOS desktop, iOS simulator — localhost works normally
-    return 'http://localhost:8000/api/v1';
+    return 'https://runwayiq-5rqt.onrender.com/api/v1';
   }
 
   static const Duration receiveTimeout = Duration(seconds: 30);

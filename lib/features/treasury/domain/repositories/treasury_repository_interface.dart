@@ -1,6 +1,7 @@
 import '../models/treasury_investment.dart';
 import '../models/market_quote.dart';
 import '../models/treasury_portfolio_summary.dart';
+import '../models/safe_investment_recommendation.dart';
 
 abstract class ITreasuryRepository {
   Future<TreasuryInvestment> createTreasuryInvestment(TreasuryInvestment investment);
@@ -11,4 +12,8 @@ abstract class ITreasuryRepository {
   Future<TreasuryInvestment> updateTreasuryInvestment(String id, TreasuryInvestment investment);
   Future<void> deleteTreasuryInvestment(String id);
   Future<MarketQuote> getInvestmentQuote(String id, {bool? forceRefresh});
+  Future<InvestmentRecommendationResponse> getSafeRecommendations({
+    String riskProfile = 'conservative',
+    int horizonMonths = 12,
+  });
 }

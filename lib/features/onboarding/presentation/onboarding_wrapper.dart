@@ -11,6 +11,7 @@ import '../../../screens/employees_screen.dart';
 import '../../../screens/expenses_screen.dart';
 import '../../../screens/funding_screen.dart';
 import '../../../screens/main_layout.dart';
+import '../../../screens/safe_investment_advisor_screen.dart';
 import '../../../screens/treasury_screen.dart';
 import 'steps/company_info_step.dart';
 import 'steps/financial_setup_step.dart';
@@ -110,6 +111,13 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> {
               const EmployeesScreen(),
               const ExpensesScreen(),
               const TreasuryScreen(),
+              SafeInvestmentAdvisorScreen(
+                isEmbeddedTab: true,
+                onInvestmentAdded: () {
+                  TreasuryScreen.notifyDataChanged();
+                  DashboardScreen.notifyDataChanged();
+                },
+              ),
             ]
           : null;
 

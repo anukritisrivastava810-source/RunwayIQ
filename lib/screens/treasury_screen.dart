@@ -10,16 +10,25 @@ import '../features/treasury/domain/models/treasury_portfolio_summary.dart';
 import '../features/onboarding/presentation/steps/treasury_step.dart';
 import '../widgets/stats_card.dart';
 import '../core/network/api_exceptions.dart';
+import 'safe_investment_advisor_screen.dart';
 
 class TreasuryScreen extends StatefulWidget {
   final TreasuryRepository? treasuryRepository;
   final CompanyRepository? companyRepository;
+  final VoidCallback? onOpenAdvisorTab;
 
   const TreasuryScreen({
     super.key,
     this.treasuryRepository,
     this.companyRepository,
+    this.onOpenAdvisorTab,
   });
+
+  static final ValueNotifier<int> refreshNotifier = ValueNotifier<int>(0);
+
+  static void notifyDataChanged() {
+    refreshNotifier.value++;
+  }
 
   @override
   State<TreasuryScreen> createState() => _TreasuryScreenState();
@@ -45,7 +54,20 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
     super.initState();
     _treasuryRepo = widget.treasuryRepository ?? TreasuryRepository();
     _companyRepo = widget.companyRepository ?? CompanyRepository();
+    TreasuryScreen.refreshNotifier.addListener(_onExternalTreasuryChange);
     _loadTreasuryData();
+  }
+
+  @override
+  void dispose() {
+    TreasuryScreen.refreshNotifier.removeListener(_onExternalTreasuryChange);
+    super.dispose();
+  }
+
+  void _onExternalTreasuryChange() {
+    if (mounted) {
+      _loadTreasuryData();
+    }
   }
 
   Future<void> _loadTreasuryData() async {
@@ -202,6 +224,79 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
       _loadTreasuryData();
       DashboardScreen.notifyDataChanged();
     }
+  }
+
+  Future<void> _openSafeInvestmentAdvisor() async {
+    if (widget.onOpenAdvisorTab != null) {
+      widget.onOpenAdvisorTab!();
+      return;
+    }
+
+    final result = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => SafeInvestmentAdvisorScreen(
+          treasuryRepository: _treasuryRepo,
+          isEmbeddedTab: false,
+        ),
+      ),
+    );
+
+    if (result == true) {
+      _loadTreasuryData();
+      DashboardScreen.notifyDataChanged();
+    }
+  }
+
+  Widget _buildSafeAdvisorBanner(ThemeData theme) {
+    return Card(
+      color: theme.colorScheme.primary.withValues(alpha: 0.08),
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: theme.colorScheme.primary.withValues(alpha: 0.25),
+        ),
+      ),
+      child: InkWell(
+        onTap: _openSafeInvestmentAdvisor,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 14.0),
+          child: Row(
+            children: [
+              CircleAvatar(
+                backgroundColor: theme.colorScheme.primary,
+                radius: 20,
+                child: const Icon(Icons.auto_awesome, color: Colors.white, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Safe Investment Advisor',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'See runway-protected surplus & AI-backed T-Bill/ETF allocations',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurface.withValues(alpha: 0.75),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right, color: theme.colorScheme.primary),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _openEditInvestment(TreasuryInvestment investment) async {
@@ -483,6 +578,10 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // Safe Investment Advisor entry point
+              _buildSafeAdvisorBanner(theme),
+              const SizedBox(height: 16),
+
               // 1. Overall Total Treasury Holdings Card
               StatsCard(
                 title: 'Total Treasury Holdings',
@@ -1236,7 +1335,9 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurface.withValues(alpha: 0.6)),
             ),
-            const SizedBox(height: 32),
+            const SizedBox(height: 24),
+            _buildSafeAdvisorBanner(theme),
+            const SizedBox(height: 20),
             ElevatedButton.icon(
               onPressed: _openAddInvestment,
               icon: const Icon(Icons.add),

@@ -5,6 +5,7 @@ import 'funding_screen.dart';
 import 'employees_screen.dart';
 import 'expenses_screen.dart';
 import 'treasury_screen.dart';
+import 'safe_investment_advisor_screen.dart';
 import 'profile_screen.dart';
 
 class MainLayout extends StatefulWidget {
@@ -24,22 +25,59 @@ class MainLayout extends StatefulWidget {
 }
 
 class _MainLayoutState extends State<MainLayout> {
+  static const List<String> _tabTitles = [
+    'Dashboard',
+    'Funding',
+    'Employees',
+    'Expenses',
+    'Treasury',
+    'Investment Advisor',
+  ];
+
   int _currentIndex = 0;
   String _initials = 'U';
 
   late final List<Widget> _screens;
 
+  void _handleInvestmentAddedFromAdvisor() {
+    TreasuryScreen.notifyDataChanged();
+    DashboardScreen.notifyDataChanged();
+  }
+
+  void _switchToInvestTab() {
+    setState(() {
+      _currentIndex = 5;
+    });
+  }
+
   @override
   void initState() {
     super.initState();
-    _screens = widget.screens ??
-        [
-          const DashboardScreen(),
-          const FundingScreen(),
-          const EmployeesScreen(),
-          const ExpensesScreen(),
-          const TreasuryScreen(),
-        ];
+    if (widget.screens != null) {
+      final provided = List<Widget>.from(widget.screens!);
+      if (provided.length == 5) {
+        provided.add(
+          SafeInvestmentAdvisorScreen(
+            isEmbeddedTab: true,
+            onInvestmentAdded: _handleInvestmentAddedFromAdvisor,
+          ),
+        );
+      }
+      _screens = provided;
+    } else {
+      _screens = [
+        const DashboardScreen(),
+        const FundingScreen(),
+        const EmployeesScreen(),
+        const ExpensesScreen(),
+        TreasuryScreen(onOpenAdvisorTab: _switchToInvestTab),
+        SafeInvestmentAdvisorScreen(
+          isEmbeddedTab: true,
+          onInvestmentAdded: _handleInvestmentAddedFromAdvisor,
+        ),
+      ];
+    }
+
     if (widget.userName != null || widget.userEmail != null) {
       _initials = TokenStorage.deriveInitials(
         name: widget.userName,
@@ -62,11 +100,12 @@ class _MainLayoutState extends State<MainLayout> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    
+    final safeTitleIndex = _currentIndex.clamp(0, _tabTitles.length - 1);
+
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          ['Dashboard', 'Funding', 'Employees', 'Expenses', 'Treasury'][_currentIndex],
+          _tabTitles[safeTitleIndex],
           style: theme.textTheme.titleLarge,
         ),
         actions: [
@@ -91,7 +130,7 @@ class _MainLayoutState extends State<MainLayout> {
                 }
               },
               child: CircleAvatar(
-                backgroundColor: theme.colorScheme.primary.withValues(alpha:0.1),
+                backgroundColor: theme.colorScheme.primary.withValues(alpha: 0.1),
                 radius: 18,
                 child: Text(
                   _initials,
@@ -113,13 +152,16 @@ class _MainLayoutState extends State<MainLayout> {
         decoration: BoxDecoration(
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha:0.05),
+              color: Colors.black.withValues(alpha: 0.05),
               blurRadius: 20,
               offset: const Offset(0, -5),
             ),
           ],
         ),
         child: BottomNavigationBar(
+          type: BottomNavigationBarType.fixed,
+          selectedFontSize: 11,
+          unselectedFontSize: 11,
           currentIndex: _currentIndex,
           onTap: (index) {
             if (index == 0) {
@@ -154,6 +196,11 @@ class _MainLayoutState extends State<MainLayout> {
               icon: Icon(Icons.show_chart),
               activeIcon: Icon(Icons.stacked_line_chart),
               label: 'Treasury',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.candlestick_chart_outlined),
+              activeIcon: Icon(Icons.candlestick_chart),
+              label: 'Invest',
             ),
           ],
         ),
