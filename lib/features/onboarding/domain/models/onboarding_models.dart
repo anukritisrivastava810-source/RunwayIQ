@@ -7,6 +7,8 @@ class CompanyDetails {
   final String currency;
   final DateTime foundedDate;
   final String? registrationNumber;
+  final String? email;
+  final String? password;
 
   CompanyDetails({
     required this.name,
@@ -17,6 +19,8 @@ class CompanyDetails {
     required this.currency,
     required this.foundedDate,
     this.registrationNumber,
+    this.email,
+    this.password,
   });
 }
 

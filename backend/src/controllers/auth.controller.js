@@ -18,3 +18,12 @@ export const registerFounder = asyncHandler(async (req, res) => {
 export const logout = asyncHandler(async (req, res) => {
   res.status(200).json(new ApiResponse(200, null, 'Logout successful'));
 });
+
+export const refresh = asyncHandler(async (req, res) => {
+  let token = req.body?.token;
+  if (!token && req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
+    token = req.headers.authorization.split(' ')[1];
+  }
+  const data = await authService.refreshToken(token);
+  res.status(200).json(new ApiResponse(200, data, 'Token refreshed successfully'));
+});

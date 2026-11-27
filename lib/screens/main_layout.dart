@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../core/auth/token_storage.dart';
 import 'dashboard_screen.dart';
 import 'funding_screen.dart';
 import 'employees_screen.dart';
@@ -7,7 +8,16 @@ import 'treasury_screen.dart';
 import 'profile_screen.dart';
 
 class MainLayout extends StatefulWidget {
-  const MainLayout({super.key});
+  final List<Widget>? screens;
+  final String? userName;
+  final String? userEmail;
+
+  const MainLayout({
+    super.key,
+    this.screens,
+    this.userName,
+    this.userEmail,
+  });
 
   @override
   State<MainLayout> createState() => _MainLayoutState();
@@ -15,14 +25,39 @@ class MainLayout extends StatefulWidget {
 
 class _MainLayoutState extends State<MainLayout> {
   int _currentIndex = 0;
+  String _initials = 'U';
 
-  final List<Widget> _screens = [
-    const DashboardScreen(),
-    const FundingScreen(),
-    const EmployeesScreen(),
-    const ExpensesScreen(),
-    const TreasuryScreen(),
-  ];
+  late final List<Widget> _screens;
+
+  @override
+  void initState() {
+    super.initState();
+    _screens = widget.screens ??
+        [
+          const DashboardScreen(),
+          const FundingScreen(),
+          const EmployeesScreen(),
+          const ExpensesScreen(),
+          const TreasuryScreen(),
+        ];
+    if (widget.userName != null || widget.userEmail != null) {
+      _initials = TokenStorage.deriveInitials(
+        name: widget.userName,
+        email: widget.userEmail,
+      );
+    } else {
+      _loadUserInitials();
+    }
+  }
+
+  Future<void> _loadUserInitials() async {
+    final initials = await TokenStorage.getUserInitials();
+    if (mounted) {
+      setState(() {
+        _initials = initials;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -42,16 +77,24 @@ class _MainLayoutState extends State<MainLayout> {
           Padding(
             padding: const EdgeInsets.only(right: 16.0, left: 8.0),
             child: GestureDetector(
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const ProfileScreen()),
+              onTap: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => ProfileScreen(
+                      userName: widget.userName,
+                      userEmail: widget.userEmail,
+                    ),
+                  ),
                 );
+                if (widget.userName == null && widget.userEmail == null) {
+                  _loadUserInitials();
+                }
               },
               child: CircleAvatar(
                 backgroundColor: theme.colorScheme.primary.withValues(alpha:0.1),
                 radius: 18,
                 child: Text(
-                  'F',
+                  _initials,
                   style: TextStyle(
                     color: theme.colorScheme.primary,
                     fontWeight: FontWeight.bold,

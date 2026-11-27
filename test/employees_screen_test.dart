@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:runway_iq/core/network/api_exceptions.dart';
 import 'package:runway_iq/features/company/data/repositories/company_repository.dart';
 import 'package:runway_iq/features/company/domain/models/company.dart';
@@ -86,6 +87,10 @@ void main() {
   ];
 
   group('EmployeesScreen Widget Tests', () {
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+    });
+
     testWidgets('renders empty state when no employees exist', (tester) async {
       final mockCompany = MockCompanyRepo()..mockCompanies = [testCompany];
       final mockEmployee = MockEmployeeRepo()..mockEmployees = [];

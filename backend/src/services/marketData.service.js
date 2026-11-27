@@ -121,15 +121,42 @@ export class MarketDataService {
   }
 
   /**
-   * Internal fetch method to communicate with Twelve Data API
+   * Validates and normalizes an ISO currency code (e.g. 'USD', 'EUR')
+   * @param {string} currency
+   * @returns {string}
+   */
+  validateCurrencyCode(currency) {
+    if (!currency || typeof currency !== 'string' || !currency.trim()) {
+      throw new ApiError(400, 'Currency code is required and must be a non-empty string');
+    }
+    const cleaned = currency.trim().toUpperCase();
+    if (!/^[A-Z]{3}$/.test(cleaned)) {
+      throw new ApiError(400, `Invalid currency code format: '${currency}'`);
+    }
+    return cleaned;
+  }
+
+  /**
+   * Generates a normalized cache key for an FX pair
+   * @param {string} fromCurrency
+   * @param {string} toCurrency
+   * @returns {string}
+   */
+  getFxCacheKey(fromCurrency, toCurrency) {
+    const from = this.validateCurrencyCode(fromCurrency);
+    const to = this.validateCurrencyCode(toCurrency);
+    return `FX:${from}/${to}`;
+  }
+
+  /**
+   * Shared provider HTTP fetch + timeout + Twelve Data error handling
    * @private
    */
-  async _fetchFromProvider(symbol, currency, ttlMs) {
+  async _requestProviderJson(url, symbolLabel) {
     if (!this.apiKey) {
       throw new ApiError(500, 'Market data provider API key is not configured');
     }
 
-    const url = `${this.baseUrl}/price?symbol=${encodeURIComponent(symbol)}&apikey=${this.apiKey}`;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), this.timeoutMs);
 
@@ -174,7 +201,7 @@ export class MarketDataService {
       }
 
       if (code === 404 || code === 400 || /not found|symbol|figi/i.test(message)) {
-        throw new ApiError(400, `Invalid ticker or symbol not found: '${symbol}'. ${message}`);
+        throw new ApiError(400, `Invalid ticker or symbol not found: '${symbolLabel}'. ${message}`);
       }
 
       throw new ApiError(502, `Market data provider error: ${message}`);
@@ -186,6 +213,17 @@ export class MarketDataService {
         `Market data provider returned HTTP ${response.status}`
       );
     }
+
+    return data;
+  }
+
+  /**
+   * Internal fetch method to communicate with Twelve Data /price endpoint
+   * @private
+   */
+  async _fetchFromProvider(symbol, currency, ttlMs) {
+    const url = `${this.baseUrl}/price?symbol=${encodeURIComponent(symbol)}&apikey=${this.apiKey}`;
+    const data = await this._requestProviderJson(url, symbol);
 
     // Validate that the returned price is numeric and valid
     if (data.price === undefined || data.price === null || String(data.price).trim() === '') {
@@ -217,6 +255,137 @@ export class MarketDataService {
       isRealTime: false,
       isStale: false,
     };
+  }
+
+  /**
+   * Internal fetch method to communicate with Twelve Data /exchange_rate endpoint
+   * @private
+   */
+  async _fetchFxFromProvider(fromCurrency, toCurrency, cacheKey, ttlMs) {
+    const pair = `${fromCurrency}/${toCurrency}`;
+    const url = `${this.baseUrl}/exchange_rate?symbol=${encodeURIComponent(pair)}&apikey=${this.apiKey}`;
+    const data = await this._requestProviderJson(url, pair);
+
+    const rawRate = data.rate !== undefined && data.rate !== null ? data.rate : data.price;
+    if (rawRate === undefined || rawRate === null || String(rawRate).trim() === '') {
+      throw new ApiError(502, 'Malformed response from market data provider: missing FX rate field');
+    }
+
+    const numericRate = Number(rawRate);
+    if (!Number.isFinite(numericRate) || numericRate <= 0) {
+      throw new ApiError(502, `Malformed response from market data provider: invalid FX rate '${rawRate}'`);
+    }
+
+    const retrievedAt = new Date().toISOString();
+    const now = Date.now();
+    const fxData = {
+      fromCurrency,
+      toCurrency,
+      pair,
+      rate: numericRate,
+      retrievedAt,
+      fetchedAt: now,
+      expiresAt: now + ttlMs,
+    };
+    this.cache.set(cacheKey, fxData);
+
+    return {
+      fromCurrency,
+      toCurrency,
+      pair,
+      rate: numericRate,
+      retrievedAt,
+      cached: false,
+      cacheStatus: 'MISS',
+      source: 'LIVE',
+      ageSeconds: 0,
+      isStale: false,
+    };
+  }
+
+  /**
+   * Fetches and caches FX exchange rate from [fromCurrency] to [toCurrency].
+   * Short-circuits to rate = 1.0 when fromCurrency === toCurrency.
+   * Coalesces concurrent requests and supports stale cache fallback.
+   */
+  async getExchangeRate(fromCurrency, toCurrency, options = {}) {
+    const { forceRefresh = false, allowStale = false, ttlMs = this.cacheTtlMs } = options;
+    const from = this.validateCurrencyCode(fromCurrency);
+    const to = this.validateCurrencyCode(toCurrency);
+    const pair = `${from}/${to}`;
+
+    if (from === to) {
+      return {
+        fromCurrency: from,
+        toCurrency: to,
+        pair,
+        rate: 1.0,
+        retrievedAt: new Date().toISOString(),
+        cached: false,
+        cacheStatus: 'IDENTITY',
+        source: 'IDENTITY',
+        ageSeconds: 0,
+        isStale: false,
+      };
+    }
+
+    const cacheKey = this.getFxCacheKey(from, to);
+
+    if (!forceRefresh) {
+      const entry = this.cache.get(cacheKey);
+      if (entry && Date.now() < entry.expiresAt) {
+        const ageSeconds = Math.max(0, Math.floor((Date.now() - entry.fetchedAt) / 1000));
+        return {
+          fromCurrency: entry.fromCurrency,
+          toCurrency: entry.toCurrency,
+          pair: entry.pair,
+          rate: entry.rate,
+          retrievedAt: entry.retrievedAt,
+          cached: true,
+          cacheStatus: 'HIT',
+          source: 'CACHE',
+          ageSeconds,
+          isStale: false,
+        };
+      }
+    }
+
+    if (this.pendingRequests.has(cacheKey)) {
+      return await this.pendingRequests.get(cacheKey);
+    }
+
+    const fetchPromise = (async () => {
+      try {
+        return await this._fetchFxFromProvider(from, to, cacheKey, ttlMs);
+      } catch (err) {
+        if (allowStale) {
+          const entry = this.cache.get(cacheKey);
+          if (entry) {
+            const ageSeconds = Math.max(0, Math.floor((Date.now() - entry.fetchedAt) / 1000));
+            logger.warn(`FX provider failed for '${pair}'. Returning stale FX rate from ${entry.retrievedAt}`);
+            return {
+              fromCurrency: entry.fromCurrency,
+              toCurrency: entry.toCurrency,
+              pair: entry.pair,
+              rate: entry.rate,
+              retrievedAt: entry.retrievedAt,
+              cached: true,
+              cacheStatus: 'STALE',
+              source: 'STALE',
+              ageSeconds,
+              isStale: true,
+              staleReason: `Provider error: ${err.message}`,
+            };
+          }
+        }
+        throw err;
+      } finally {
+        this.pendingRequests.delete(cacheKey);
+      }
+    })();
+
+    this.pendingRequests.set(cacheKey, fetchPromise);
+    return await fetchPromise;
   }
 
   /**

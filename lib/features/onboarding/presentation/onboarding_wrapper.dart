@@ -2,37 +2,55 @@ import 'package:flutter/material.dart';
 import '../domain/models/onboarding_models.dart';
 import '../data/repositories/onboarding_repository.dart';
 import '../../company/data/repositories/company_repository.dart';
-import '../../company/domain/models/company.dart';
-import '../../investor/data/repositories/investor_repository.dart';
-import '../../investor/domain/models/investor.dart';
-import '../../funding/data/repositories/funding_round_repository.dart';
-import '../../funding/domain/models/funding_round.dart';
+import '../../dashboard/data/repositories/dashboard_repository.dart';
+import '../../ai_advisor/domain/repositories/ai_advisor_repository_interface.dart';
+import '../../../core/auth/token_storage.dart';
 import '../../../core/network/api_exceptions.dart';
-import 'steps/welcome_step.dart';
+import '../../../screens/dashboard_screen.dart';
+import '../../../screens/employees_screen.dart';
+import '../../../screens/expenses_screen.dart';
+import '../../../screens/funding_screen.dart';
+import '../../../screens/main_layout.dart';
+import '../../../screens/treasury_screen.dart';
 import 'steps/company_info_step.dart';
 import 'steps/financial_setup_step.dart';
-import 'steps/team_setup_step.dart';
-import 'steps/funding_step.dart';
-import 'steps/treasury_step.dart';
-import 'steps/review_step.dart';
-import '../../../screens/main_layout.dart';
 
 class OnboardingWrapper extends StatefulWidget {
-  const OnboardingWrapper({super.key});
+  final OnboardingRepository? onboardingRepository;
+  final CompanyRepository? companyRepository;
+  final DashboardRepository? dashboardRepository;
+  final IAiAdvisorRepository? aiAdvisorRepository;
+
+  const OnboardingWrapper({
+    super.key,
+    this.onboardingRepository,
+    this.companyRepository,
+    this.dashboardRepository,
+    this.aiAdvisorRepository,
+  });
 
   @override
   State<OnboardingWrapper> createState() => _OnboardingWrapperState();
 }
 
 class _OnboardingWrapperState extends State<OnboardingWrapper> {
+  static const int _totalSteps = 2;
+
   final PageController _pageController = PageController();
   int _currentIndex = 0;
 
   final OnboardingData _onboardingData = OnboardingData();
   bool _isSubmitting = false;
+  String? _errorMessage;
+
+  OnboardingRepository get _onboardingRepository =>
+      widget.onboardingRepository ?? OnboardingRepository();
 
   void _nextStep() {
-    if (_currentIndex < 6) {
+    setState(() {
+      _errorMessage = null;
+    });
+    if (_currentIndex < _totalSteps - 1) {
       _pageController.nextPage(
         duration: const Duration(milliseconds: 300),
         curve: Curves.easeInOut,
@@ -43,108 +61,73 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> {
   }
 
   void _previousStep() {
+    setState(() {
+      _errorMessage = null;
+    });
     if (_currentIndex > 0) {
       _pageController.previousPage(
         duration: const Duration(milliseconds: 300),
         curve: Curves.easeInOut,
       );
+    } else {
+      Navigator.of(context).maybePop();
     }
-  }
-
-  /// Maps the UI-friendly round string from [FundingStep] to
-  /// the backend [FundingRoundType] enum value.
-  FundingRoundType _parseFundingRoundType(String? uiRound) {
-    switch (uiRound) {
-      case 'Pre-seed':
-        return FundingRoundType.preSeed;
-      case 'Series A':
-        return FundingRoundType.seriesA;
-      case 'Series B':
-        return FundingRoundType.seriesB;
-      case 'Series C+':
-        return FundingRoundType.seriesC;
-      case 'Seed':
-      default:
-        return FundingRoundType.seed;
-    }
-  }
-
-  /// Maps the company currency string (e.g. 'USD') to [FundingCurrency].
-  FundingCurrency _parseFundingCurrency(String? currency) {
-    return FundingCurrency.fromJson(currency);
   }
 
   Future<void> _finishOnboarding() async {
-    // Guard: prevent duplicate submissions while already submitting.
     if (_isSubmitting) return;
 
     if (_onboardingData.company == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Company details are required.')),
-      );
+      setState(() {
+        _errorMessage = 'Company details are required.';
+      });
       return;
     }
 
     setState(() {
       _isSubmitting = true;
+      _errorMessage = null;
     });
 
     try {
-      // ─── Step 1: Create Company ───────────────────────────────────────────
-      final companyInput = Company.fromCompanyDetails(_onboardingData.company!);
-      final createdCompany = await CompanyRepository().createCompany(companyInput);
+      await _onboardingRepository.submitWorkspaceOnboarding(_onboardingData);
+      final profile = await TokenStorage.getUserProfile();
 
-      // Ensure the backend returned a valid ID.
-      final companyId = createdCompany.id;
-      if (companyId == null || companyId.isEmpty) {
-        throw UnknownException('Company was created but no ID was returned from the server.');
-      }
+      if (!mounted) return;
 
-      // ─── Step 2: Investor + FundingRound (only if hasRaised == true) ──────
-      final funding = _onboardingData.funding;
-      if (funding != null && funding.hasRaised) {
-        // 2a. Create Investor using the real company ID.
-        final investorInput = Investor(
-          companyId: companyId,
-          name: (funding.investorName != null && funding.investorName!.isNotEmpty)
-              ? funding.investorName!
-              : 'Unknown Investor',
-        );
-        final createdInvestor = await InvestorRepository().createInvestor(investorInput);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Workspace created successfully!')),
+      );
 
-        final investorId = createdInvestor.id;
-        if (investorId == null || investorId.isEmpty) {
-          throw UnknownException('Investor was created but no ID was returned from the server.');
-        }
+      final customScreens = (widget.companyRepository != null || widget.dashboardRepository != null)
+          ? [
+              DashboardScreen(
+                companyRepository: widget.companyRepository,
+                dashboardRepository: widget.dashboardRepository,
+                aiAdvisorRepository: widget.aiAdvisorRepository,
+              ),
+              const FundingScreen(),
+              const EmployeesScreen(),
+              const ExpensesScreen(),
+              const TreasuryScreen(),
+            ]
+          : null;
 
-        // 2b. Create FundingRound using the real company ID + investor ID.
-        final fundingRoundInput = FundingRound(
-          companyId: companyId,
-          investorId: investorId,
-          roundType: _parseFundingRoundType(funding.round),
-          amountRaised: funding.amount ?? 0.0,
-          currency: _parseFundingCurrency(_onboardingData.company?.currency),
-          equityPercent: funding.equityPercentage,
-          closedAt: funding.investmentDate ?? DateTime.now(),
-        );
-        await FundingRoundRepository().createFundingRound(fundingRoundInput);
-      }
-
-      // ─── Step 3: Mark onboarding complete in local storage ───────────────
-      await OnboardingRepository().completeOnboarding(_onboardingData);
-
-      // ─── Step 4: Navigate to main app ────────────────────────────────────
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Workspace created successfully!')),
-        );
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const MainLayout()),
-          (route) => false,
-        );
-      }
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => MainLayout(
+            screens: customScreens,
+            userName: profile.name,
+            userEmail: profile.email,
+          ),
+        ),
+        (route) => false,
+      );
     } on ApiException catch (e) {
       if (mounted) {
+        setState(() {
+          _errorMessage = e.message;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(e.message),
@@ -152,11 +135,15 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> {
           ),
         );
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
+        const msg = 'An unexpected error occurred. Please try again.';
+        setState(() {
+          _errorMessage = msg;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: const Text('An unexpected error occurred. Please try again.'),
+            content: const Text(msg),
             backgroundColor: Theme.of(context).colorScheme.error,
           ),
         );
@@ -178,29 +165,72 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final canGoBack = _currentIndex > 0 || Navigator.of(context).canPop();
+
     return Scaffold(
       body: SafeArea(
         child: Column(
           children: [
-            if (_currentIndex > 0)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
-                child: Row(
-                  children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+              child: Row(
+                children: [
+                  if (canGoBack)
                     IconButton(
                       icon: const Icon(Icons.arrow_back),
-                      onPressed: _previousStep,
+                      onPressed: _isSubmitting ? null : _previousStep,
+                    )
+                  else
+                    const SizedBox(width: 48),
+                  Expanded(
+                    child: Column(
+                      children: [
+                        Text(
+                          'Step ${_currentIndex + 1} of $_totalSteps',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        LinearProgressIndicator(
+                          value: (_currentIndex + 1) / _totalSteps,
+                          backgroundColor:
+                              theme.colorScheme.primary.withValues(alpha: 0.1),
+                          valueColor:
+                              AlwaysStoppedAnimation<Color>(theme.colorScheme.primary),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ],
                     ),
-                    Expanded(
-                      child: LinearProgressIndicator(
-                        value: _currentIndex / 6,
-                        backgroundColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
-                        valueColor: AlwaysStoppedAnimation<Color>(Theme.of(context).colorScheme.primary),
-                        borderRadius: BorderRadius.circular(4),
+                  ),
+                  const SizedBox(width: 48),
+                ],
+              ),
+            ),
+            if (_errorMessage != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24.0),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.error.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: theme.colorScheme.error),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline, color: theme.colorScheme.error, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _errorMessage!,
+                          style: TextStyle(color: theme.colorScheme.error),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 48), // Balance the back button
-                  ],
+                    ],
+                  ),
                 ),
               ),
             Expanded(
@@ -213,7 +243,6 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> {
                   });
                 },
                 children: [
-                  WelcomeStep(onNext: _nextStep),
                   CompanyInfoStep(
                     data: _onboardingData,
                     onNext: _nextStep,
@@ -221,30 +250,8 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> {
                   FinancialSetupStep(
                     data: _onboardingData,
                     onNext: _nextStep,
-                  ),
-                  TeamSetupStep(
-                    data: _onboardingData,
-                    onNext: _nextStep,
-                  ),
-                  FundingStep(
-                    data: _onboardingData,
-                    onNext: _nextStep,
-                  ),
-                  TreasuryStep(
-                    data: _onboardingData,
-                    onNext: _nextStep,
-                  ),
-                  ReviewStep(
-                    data: _onboardingData,
                     isSubmitting: _isSubmitting,
-                    onFinish: _finishOnboarding,
-                    onEdit: (index) {
-                      _pageController.animateToPage(
-                        index,
-                        duration: const Duration(milliseconds: 300),
-                        curve: Curves.easeInOut,
-                      );
-                    },
+                    buttonText: 'Complete Setup',
                   ),
                 ],
               ),

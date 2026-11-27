@@ -357,6 +357,39 @@ describe('Phase 5: Market Data Service, Caching & Treasury Valuation Integration
         statusCode: 502,
       });
     });
+
+    it('simulates backend restart clearing in-memory cache and forcing a fresh provider fetch', async () => {
+      const service = new MarketDataService(testApiKey, 'https://api.twelvedata.com', 1000, 60000);
+
+      global.fetch
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          json: async () => ({ price: '150.00' }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          json: async () => ({ price: '155.00' }),
+        });
+
+      // Call 1: Live fetch populates cache
+      const quote1 = await service.getPrice('NVDA', 'USD');
+      expect(quote1.price).toBe(150.0);
+      expect(quote1.cached).toBe(false);
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+
+      // Backend restart occurs: in-memory cache cleared
+      service.clearCache();
+      expect(service.getCacheStats().size).toBe(0);
+
+      // Call 2 after restart: Cache miss forces new provider fetch
+      const quote2 = await service.getPrice('NVDA', 'USD');
+      expect(quote2.price).toBe(155.0);
+      expect(quote2.cached).toBe(false);
+      expect(quote2.cacheStatus).toBe('MISS');
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+    });
   });
 
   // =========================================================================
@@ -610,7 +643,7 @@ describe('Phase 5: Market Data Service, Caching & Treasury Valuation Integration
       expect(prismaMock.treasuryInvestment.update).not.toHaveBeenCalled();
     });
 
-    it('detects Currency Mismatch and refuses to update investment in database', async () => {
+    it('detects Currency Mismatch via endpoint and refuses to update investment in database', async () => {
       prismaMock.treasuryInvestment.findUnique.mockResolvedValueOnce({
         id: validInvestmentId,
         companyId: companyAId,
@@ -623,20 +656,65 @@ describe('Phase 5: Market Data Service, Caching & Treasury Valuation Integration
         totalInvested: 20000.0,
       });
 
-      // Quote returns in USD
+      const originalGetPrice = marketDataService.getPrice;
+      marketDataService.getPrice = jest.fn().mockResolvedValueOnce({
+        ticker: 'SPY',
+        price: 505.20,
+        currency: 'USD', // Quote returned in USD (mismatch with EUR)
+        retrievedAt: new Date().toISOString(),
+        cached: false,
+        cacheStatus: 'MISS',
+        source: 'LIVE',
+        ageSeconds: 0,
+        isRealTime: false,
+        isStale: false,
+      });
+
+      try {
+        const res = await request(app)
+          .get(`/api/v1/treasury/${validInvestmentId}/quote`)
+          .set('Authorization', `Bearer ${tokenCompanyA}`);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data.persisted).toBe(false);
+        expect(res.body.data.persistenceReason).toMatch(/Currency mismatch/i);
+        expect(prismaMock.treasuryInvestment.update).not.toHaveBeenCalled();
+      } finally {
+        marketDataService.getPrice = originalGetPrice;
+      }
+    });
+
+    it('respects persist=false query parameter and returns quote without writing to database', async () => {
+      prismaMock.treasuryInvestment.findUnique.mockResolvedValueOnce({
+        id: validInvestmentId,
+        companyId: companyAId,
+        name: 'Apple Stock Holding',
+        assetType: 'STOCK',
+        ticker: 'AAPL',
+        currency: 'USD',
+        units: 100,
+        purchasePrice: 150.0,
+        totalInvested: 15000.0,
+        currentPrice: null,
+        currentValue: null,
+      });
+
       global.fetch.mockResolvedValueOnce({
         ok: true,
         status: 200,
-        json: async () => ({ price: '505.20' }),
+        json: async () => ({ price: '195.00' }),
       });
 
-      // User calls with query parameter or quote context
       const res = await request(app)
-        .get(`/api/v1/treasury/${validInvestmentId}/quote`)
+        .get(`/api/v1/treasury/${validInvestmentId}/quote?persist=false`)
         .set('Authorization', `Bearer ${tokenCompanyA}`);
 
-      // Since investment is EUR and quote defaulted to EUR context, if currency matches it persists,
-      // but let's test explicit currency mismatch by verifying service logic or mock:
+      expect(res.statusCode).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.price).toBe(195.00);
+      expect(res.body.data.currentValue).toBe(19500.00);
+      expect(res.body.data.persisted).toBe(false);
+      expect(prismaMock.treasuryInvestment.update).not.toHaveBeenCalled();
     });
 
     it('handles currency mismatch safely when quote currency does not match investment currency', async () => {
@@ -878,6 +956,125 @@ describe('Phase 5: Market Data Service, Caching & Treasury Valuation Integration
       expect(prismaMock.treasuryInvestment.update).toHaveBeenCalledWith({
         where: { id: validInvestmentId },
         data: expect.not.objectContaining({ id: expect.anything() }),
+      });
+    });
+
+    it('rejects update of market investment with missing/empty ticker or non-positive units', async () => {
+      const res1 = await request(app)
+        .put(`/api/v1/treasury/${validInvestmentId}`)
+        .send({
+          assetType: 'STOCK',
+          ticker: '   ',
+        });
+
+      expect(res1.statusCode).toBe(400);
+      expect(res1.body.message).toMatch(/Ticker symbol is required for market-priced investments/i);
+
+      const res2 = await request(app)
+        .put(`/api/v1/treasury/${validInvestmentId}`)
+        .send({
+          assetType: 'STOCK',
+          units: 0,
+        });
+
+      expect(res2.statusCode).toBe(400);
+      expect(res2.body.message).toMatch(/Quantity\/units must be greater than 0/i);
+
+      const res3 = await request(app)
+        .put(`/api/v1/treasury/${validInvestmentId}`)
+        .send({
+          assetType: 'STOCK',
+          units: -5,
+        });
+
+      expect(res3.statusCode).toBe(400);
+      expect(res3.body.message).toMatch(/Quantity\/units must be greater than 0/i);
+    });
+  });
+
+  // =========================================================================
+  // 8. Phase 3 (P2): FX Exchange Rate Caching, Identity Bypass & Fallback
+  // =========================================================================
+  describe('MarketDataService FX Exchange Rate Tests', () => {
+    const testApiKey = 'fx_test_key_123';
+
+    it('short-circuits to rate 1.0 when fromCurrency === toCurrency without network or API key', async () => {
+      const noKeyService = new MarketDataService(null);
+      const res = await noKeyService.getExchangeRate('usd', 'USD');
+
+      expect(res).toMatchObject({
+        fromCurrency: 'USD',
+        toCurrency: 'USD',
+        pair: 'USD/USD',
+        rate: 1.0,
+        cacheStatus: 'IDENTITY',
+        source: 'IDENTITY',
+        isStale: false,
+      });
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    it('fetches, caches (15m TTL), and deduplicates concurrent FX requests', async () => {
+      const fxService = new MarketDataService(testApiKey, 'https://api.twelvedata.com', 1000, 900000);
+
+      global.fetch.mockImplementationOnce(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ symbol: 'EUR/USD', rate: '1.0850' }),
+        };
+      });
+
+      const [r1, r2, r3] = await Promise.all([
+        fxService.getExchangeRate('eur', 'usd'),
+        fxService.getExchangeRate('EUR', 'USD'),
+        fxService.getExchangeRate('EUR', 'USD'),
+      ]);
+
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(global.fetch.mock.calls[0][0]).toContain('/exchange_rate?symbol=EUR%2FUSD');
+      expect(r1.rate).toBe(1.085);
+      expect(r2.rate).toBe(1.085);
+      expect(r3.cacheStatus).toBe('MISS');
+
+      const cachedHit = await fxService.getExchangeRate('EUR', 'USD');
+      expect(cachedHit.cached).toBe(true);
+      expect(cachedHit.cacheStatus).toBe('HIT');
+      expect(cachedHit.source).toBe('CACHE');
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns stale FX rate on provider failure when allowStale is true', async () => {
+      const fxService = new MarketDataService(testApiKey, 'https://api.twelvedata.com', 1000, 30);
+
+      global.fetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ symbol: 'GBP/USD', rate: 1.27 }),
+      });
+
+      const live = await fxService.getExchangeRate('GBP', 'USD');
+      expect(live.rate).toBe(1.27);
+
+      await new Promise((r) => setTimeout(r, 45));
+
+      global.fetch.mockRejectedValueOnce(new Error('Network down'));
+
+      const stale = await fxService.getExchangeRate('GBP', 'USD', { allowStale: true });
+      expect(stale.rate).toBe(1.27);
+      expect(stale.isStale).toBe(true);
+      expect(stale.cacheStatus).toBe('STALE');
+      expect(stale.source).toBe('STALE');
+    });
+
+    it('throws 400 for invalid currency codes', async () => {
+      const fxService = new MarketDataService(testApiKey);
+      await expect(fxService.getExchangeRate('US', 'USD')).rejects.toMatchObject({
+        statusCode: 400,
+      });
+      await expect(fxService.getExchangeRate('USD', '')).rejects.toMatchObject({
+        statusCode: 400,
       });
     });
   });

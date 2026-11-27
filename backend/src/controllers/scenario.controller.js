@@ -108,7 +108,8 @@ export const updateScenario = asyncHandler(async (req, res) => {
     throw new ApiError(403, 'Forbidden: You do not have access to this scenario');
   }
 
-  const data = await scenarioService.updateScenario(id, req.body);
+  const { id: _ignoredId, companyId: _ignoredCompanyId, ...updateData } = req.body;
+  const data = await scenarioService.updateScenario(id, updateData);
   res.status(200).json(new ApiResponse(200, data, 'Scenario updated successfully'));
 });
 

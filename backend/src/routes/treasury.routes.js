@@ -2,17 +2,19 @@ import { Router } from 'express';
 import {
   getTreasurys,
   getTreasurysByCompanyId,
+  getTreasurySummaryByCompanyId,
   getTreasuryById,
   getTreasuryQuote,
   createTreasury,
   updateTreasury,
   deleteTreasury,
 } from '../controllers/treasury.controller.js';
-import { authenticateUser } from '../middleware/auth.middleware.js';
+import { authenticateUser, extractUser } from '../middleware/auth.middleware.js';
 
 const router = Router();
 
 router.get('/', getTreasurys);
+router.get('/company/:companyId/summary', extractUser, getTreasurySummaryByCompanyId);
 router.get('/company/:companyId', getTreasurysByCompanyId);
 
 // Specific sub-resource route before generic /:id parameter

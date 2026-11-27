@@ -172,6 +172,7 @@ export class EmployeeService {
     }
 
     const data = { ...updateData };
+    delete data.id;
 
     if (data.annualSalary !== undefined && data.annualSalary !== null) {
       const numSalary = Number(data.annualSalary);

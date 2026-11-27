@@ -6,40 +6,57 @@ import prisma from '../config/prisma.js';
  */
 export class AnalyticsService {
   
+  async getFinancialBaseline(companyId) {
+    if (!prisma.companyFinancialBaseline?.findUnique) {
+      return null;
+    }
+    const baseline = await prisma.companyFinancialBaseline.findUnique({
+      where: { companyId }
+    });
+    return baseline || null;
+  }
+
   // ==========================================
   // PAYROLL ENGINE
   // ==========================================
 
   /**
    * Calculates the total monthly payroll.
-   * Formula: SUM(Employee.annualSalary) / 12
+   * Formula: baseline.monthlyPayroll + (SUM(Employee.annualSalary) / 12)
    */
   async getMonthlyPayroll(companyId) {
-    const result = await prisma.employee.aggregate({
-      where: { companyId, status: 'ACTIVE' },
-      _sum: { annualSalary: true }
-    });
-    const annualTotal = Number(result._sum.annualSalary || 0);
-    return annualTotal / 12;
+    const [result, baseline] = await Promise.all([
+      prisma.employee.aggregate({
+        where: { companyId, status: 'ACTIVE' },
+        _sum: { annualSalary: true }
+      }),
+      this.getFinancialBaseline(companyId),
+    ]);
+    const annualTotal = Number(result?._sum?.annualSalary || 0);
+    return Number(baseline?.monthlyPayroll || 0) + (annualTotal / 12);
   }
 
   /**
    * Retrieves comprehensive payroll statistics
    */
   async getPayrollStats(companyId) {
-    const result = await prisma.employee.aggregate({
-      where: { companyId, status: 'ACTIVE' },
-      _sum: { annualSalary: true },
-      _max: { annualSalary: true },
-      _min: { annualSalary: true },
-      _avg: { annualSalary: true },
-      _count: { id: true }
-    });
+    const [result, baseline] = await Promise.all([
+      prisma.employee.aggregate({
+        where: { companyId, status: 'ACTIVE' },
+        _sum: { annualSalary: true },
+        _max: { annualSalary: true },
+        _min: { annualSalary: true },
+        _avg: { annualSalary: true },
+        _count: { id: true }
+      }),
+      this.getFinancialBaseline(companyId),
+    ]);
+    const baselinePayroll = Number(baseline?.monthlyPayroll || 0);
 
     const annualTotal = Number(result._sum.annualSalary || 0);
     return {
-      monthlyPayroll: annualTotal / 12,
-      annualPayroll: annualTotal,
+      monthlyPayroll: baselinePayroll + (annualTotal / 12),
+      annualPayroll: annualTotal + (baselinePayroll * 12),
       highestSalary: Number(result._max.annualSalary || 0),
       lowestSalary: Number(result._min.annualSalary || 0),
       averageSalary: Number(result._avg.annualSalary || 0),
@@ -48,31 +65,101 @@ export class AnalyticsService {
   }
 
   /**
-   * Groups payroll distribution by department
+   * Groups active payroll distribution by department with employee count and share percentage.
+   * Employees without an assigned department are grouped under "Unassigned".
    */
   async getPayrollByDepartment(companyId) {
-    const employees = await prisma.employee.findMany({
+    const employees = (await prisma.employee.findMany({
       where: { companyId, status: 'ACTIVE' },
       include: { department: true }
-    });
+    })) || [];
 
     const deptMap = {};
+    let totalMonthlyPayroll = 0;
+
     employees.forEach(emp => {
-      const deptName = emp.department.name;
-      const salary = Number(emp.annualSalary);
-      if (!deptMap[deptName]) deptMap[deptName] = 0;
-      deptMap[deptName] += (salary / 12);
+      const rawName = emp.department?.name;
+      const deptName = (typeof rawName === 'string' && rawName.trim().length > 0)
+        ? rawName.trim()
+        : 'Unassigned';
+      const monthly = Number(emp.annualSalary || 0) / 12;
+
+      if (!deptMap[deptName]) {
+        deptMap[deptName] = {
+          department: deptName,
+          employeeCount: 0,
+          monthlyPayroll: 0,
+        };
+      }
+      deptMap[deptName].employeeCount += 1;
+      deptMap[deptName].monthlyPayroll += monthly;
+      totalMonthlyPayroll += monthly;
     });
 
-    return Object.keys(deptMap).map(name => ({
-      department: name,
-      monthlyPayroll: deptMap[name]
-    }));
+    return Object.values(deptMap)
+      .map(entry => ({
+        department: entry.department,
+        employeeCount: entry.employeeCount,
+        monthlyPayroll: Math.round(entry.monthlyPayroll * 100) / 100,
+        sharePercent: totalMonthlyPayroll > 0
+          ? Math.round((entry.monthlyPayroll / totalMonthlyPayroll) * 10000) / 100
+          : 0,
+      }))
+      .sort((a, b) => b.monthlyPayroll - a.monthlyPayroll);
   }
 
   // ==========================================
   // EXPENSE ANALYTICS
   // ==========================================
+
+  async _getNormalizedRecordedMonthlyExpenses(companyId, fallbackCurrentMonthAmount = null) {
+    const recurringGroups = prisma.expense.groupBy
+      ? await prisma.expense.groupBy({
+          by: ['recurrence'],
+          where: {
+            companyId,
+            recurrence: { in: ['WEEKLY', 'MONTHLY', 'QUARTERLY', 'YEARLY'] }
+          },
+          _sum: { amount: true }
+        })
+      : null;
+
+    if (Array.isArray(recurringGroups) && recurringGroups.length > 0) {
+      const now = new Date();
+      const firstDayCurrent = new Date(now.getFullYear(), now.getMonth(), 1);
+      const oneTimeCurrent = await prisma.expense.aggregate({
+        where: {
+          companyId,
+          recurrence: 'ONE_TIME',
+          expenseDate: { gte: firstDayCurrent }
+        },
+        _sum: { amount: true }
+      });
+
+      const recurringNormalized = recurringGroups.reduce((sum, g) => {
+        return sum + this._normaliseMonthlyExpense(Number(g._sum?.amount || 0), g.recurrence);
+      }, 0);
+
+      return recurringNormalized + Number(oneTimeCurrent?._sum?.amount || 0);
+    }
+
+    if (fallbackCurrentMonthAmount !== null) {
+      return fallbackCurrentMonthAmount;
+    }
+
+    const now = new Date();
+    const firstDayCurrent = new Date(now.getFullYear(), now.getMonth(), 1);
+
+    const expenses = await prisma.expense.aggregate({
+      where: {
+        companyId,
+        expenseDate: { gte: firstDayCurrent }
+      },
+      _sum: { amount: true }
+    });
+
+    return Number(expenses?._sum?.amount || 0);
+  }
 
   /**
    * Calculates expenses for a specific period or total
@@ -82,7 +169,7 @@ export class AnalyticsService {
     const firstDayCurrent = new Date(now.getFullYear(), now.getMonth(), 1);
     const firstDayPrev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
 
-    const [total, currentMonth, prevMonth, stats] = await Promise.all([
+    const [total, currentMonth, prevMonth, stats, baseline, recurringGroups] = await Promise.all([
       prisma.expense.aggregate({ where: { companyId }, _sum: { amount: true } }),
       prisma.expense.aggregate({ where: { companyId, expenseDate: { gte: firstDayCurrent } }, _sum: { amount: true } }),
       prisma.expense.aggregate({ where: { companyId, expenseDate: { gte: firstDayPrev, lt: firstDayCurrent } }, _sum: { amount: true } }),
@@ -91,12 +178,41 @@ export class AnalyticsService {
         _avg: { amount: true },
         _max: { amount: true },
         _min: { amount: true }
-      })
+      }),
+      this.getFinancialBaseline(companyId),
+      prisma.expense.groupBy
+        ? prisma.expense.groupBy({
+            by: ['recurrence'],
+            where: {
+              companyId,
+              recurrence: { in: ['WEEKLY', 'MONTHLY', 'QUARTERLY', 'YEARLY'] }
+            },
+            _sum: { amount: true }
+          })
+        : Promise.resolve(null),
     ]);
+
+    const currentMonthAmount = Number(currentMonth._sum.amount || 0);
+    let recordedNormalized = currentMonthAmount;
+    if (Array.isArray(recurringGroups) && recurringGroups.length > 0) {
+      const oneTimeCurrent = await prisma.expense.aggregate({
+        where: {
+          companyId,
+          recurrence: 'ONE_TIME',
+          expenseDate: { gte: firstDayCurrent }
+        },
+        _sum: { amount: true }
+      });
+      const recurringTotal = recurringGroups.reduce((sum, g) => {
+        return sum + this._normaliseMonthlyExpense(Number(g._sum?.amount || 0), g.recurrence);
+      }, 0);
+      recordedNormalized = recurringTotal + Number(oneTimeCurrent?._sum?.amount || 0);
+    }
 
     return {
       totalExpenses: Number(total._sum.amount || 0),
-      currentMonthExpenses: Number(currentMonth._sum.amount || 0),
+      currentMonthExpenses: currentMonthAmount,
+      effectiveMonthlyExpenses: Number(baseline?.monthlyExpenses || 0) + recordedNormalized,
       previousMonthExpenses: Number(prevMonth._sum.amount || 0),
       averageExpense: Number(stats._avg.amount || 0),
       highestExpense: Number(stats._max.amount || 0),
@@ -104,14 +220,49 @@ export class AnalyticsService {
     };
   }
 
+  /**
+   * Groups expenses by category using normalized monthly-equivalent values
+   * (WEEKLY * 52/12, MONTHLY * 1, QUARTERLY / 3, YEARLY / 12, ONE_TIME * 1).
+   */
   async getExpensesByCategory(companyId) {
-    const grouped = await prisma.expense.groupBy({
-      by: ['category'],
+    const expenses = (await prisma.expense.findMany({
       where: { companyId },
-      _sum: { amount: true },
-      orderBy: { _sum: { amount: 'desc' } }
+      select: { category: true, amount: true, recurrence: true }
+    })) || [];
+
+    const categoryMap = {};
+    let totalNormalized = 0;
+
+    expenses.forEach(exp => {
+      const category = exp.category || 'OTHER';
+      const normalized = this._normaliseMonthlyExpense(Number(exp.amount || 0), exp.recurrence);
+
+      if (!categoryMap[category]) {
+        categoryMap[category] = {
+          category,
+          expenseCount: 0,
+          monthlyTotal: 0,
+        };
+      }
+      categoryMap[category].expenseCount += 1;
+      categoryMap[category].monthlyTotal += normalized;
+      totalNormalized += normalized;
     });
-    return grouped.map(g => ({ category: g.category, total: Number(g._sum.amount || 0) }));
+
+    return Object.values(categoryMap)
+      .map(entry => {
+        const rounded = Math.round(entry.monthlyTotal * 100) / 100;
+        return {
+          category: entry.category,
+          expenseCount: entry.expenseCount,
+          monthlyTotal: rounded,
+          total: rounded,
+          sharePercent: totalNormalized > 0
+            ? Math.round((entry.monthlyTotal / totalNormalized) * 10000) / 100
+            : 0,
+        };
+      })
+      .sort((a, b) => b.monthlyTotal - a.monthlyTotal);
   }
 
   async getExpensesByType(companyId) {
@@ -128,17 +279,18 @@ export class AnalyticsService {
   // ==========================================
 
   async getFundingStats(companyId) {
-    const stats = await prisma.fundingRound.aggregate({
-      where: { companyId },
-      _sum: { amountRaised: true, equityPercent: true },
-      _avg: { amountRaised: true },
-      _max: { amountRaised: true }
-    });
-
-    const latest = await prisma.fundingRound.findFirst({
-      where: { companyId },
-      orderBy: { closedAt: 'desc' }
-    });
+    const [stats, latest] = await Promise.all([
+      prisma.fundingRound.aggregate({
+        where: { companyId },
+        _sum: { amountRaised: true, equityPercent: true },
+        _avg: { amountRaised: true },
+        _max: { amountRaised: true }
+      }),
+      prisma.fundingRound.findFirst({
+        where: { companyId },
+        orderBy: { closedAt: 'desc' }
+      }),
+    ]);
 
     return {
       totalFundingRaised: Number(stats._sum.amountRaised || 0),
@@ -174,47 +326,47 @@ export class AnalyticsService {
   // ==========================================
 
   /**
-   * Calculates the monthly burn rate.
-   * Formula: Monthly Payroll + Monthly Recurring Expenses
+   * Calculates the net monthly burn rate.
+   * Formula: Math.max(0, (baseline.monthlyPayroll + activeEmployeesMonthlyPayroll) + (baseline.monthlyExpenses + normalizedRecurringExpenses) - baseline.monthlyRevenue)
    */
   async getMonthlyBurnRate(companyId) {
-    const payroll = await this.getMonthlyPayroll(companyId);
-    
-    const now = new Date();
-    const firstDayCurrent = new Date(now.getFullYear(), now.getMonth(), 1);
+    const [payroll, baseline, recordedExpenses] = await Promise.all([
+      this.getMonthlyPayroll(companyId),
+      this.getFinancialBaseline(companyId),
+      this._getNormalizedRecordedMonthlyExpenses(companyId),
+    ]);
 
-    const expenses = await prisma.expense.aggregate({
-      where: { 
-        companyId, 
-        expenseDate: { gte: firstDayCurrent }
-      },
-      _sum: { amount: true }
-    });
-    
-    const monthlyExpenses = Number(expenses._sum.amount || 0);
-    return payroll + monthlyExpenses;
+    const monthlyExpenses = Number(baseline?.monthlyExpenses || 0) + recordedExpenses;
+    const monthlyRevenue = Number(baseline?.monthlyRevenue || 0);
+    return Math.max(0, payroll + monthlyExpenses - monthlyRevenue);
   }
 
   /**
    * Calculates Cash Remaining
-   * Formula: Total Funding - Total Expenses
+   * Formula: baseline.calculatedAvailableCash + Total Funding - Total Recorded Expenses
    */
   async getCurrentCash(companyId) {
-    const funding = await prisma.fundingRound.aggregate({ where: { companyId }, _sum: { amountRaised: true }});
-    const expenses = await prisma.expense.aggregate({ where: { companyId }, _sum: { amount: true }});
-    // This is a naive calculation for cash. In real systems, starting balance and revenue would be included.
-    return Number(funding._sum.amountRaised || 0) - Number(expenses._sum.amount || 0);
+    const [funding, expenses, baseline] = await Promise.all([
+      prisma.fundingRound.aggregate({ where: { companyId }, _sum: { amountRaised: true } }),
+      prisma.expense.aggregate({ where: { companyId }, _sum: { amount: true } }),
+      this.getFinancialBaseline(companyId),
+    ]);
+    const baselineCash = Number(baseline?.calculatedAvailableCash ?? baseline?.currentCash ?? 0);
+
+    return baselineCash + Number(funding._sum.amountRaised || 0) - Number(expenses._sum.amount || 0);
   }
 
   /**
    * Calculates remaining runway in months
    */
   async getRunwayMonths(companyId) {
-    const cash = await this.getCurrentCash(companyId);
-    const burnRate = await this.getMonthlyBurnRate(companyId);
+    const [cash, burnRate] = await Promise.all([
+      this.getCurrentCash(companyId),
+      this.getMonthlyBurnRate(companyId),
+    ]);
 
     if (burnRate <= 0) return Infinity;
-    return cash / burnRate;
+    return cash <= 0 ? 0 : cash / burnRate;
   }
 
   // ==========================================

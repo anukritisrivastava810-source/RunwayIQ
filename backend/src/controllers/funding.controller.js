@@ -16,7 +16,9 @@ class FundingController {
     const message = error.message || 'Internal Server Error';
     let statusCode = 500;
     
-    if (message.includes('required') || message.includes('Invalid')) {
+    if (message.includes('Forbidden') || message.includes('access')) {
+      statusCode = 403;
+    } else if (message.includes('required') || message.includes('Invalid')) {
       statusCode = 400;
     } else if (message.includes('not found')) {
       statusCode = 404;
@@ -35,6 +37,12 @@ class FundingController {
    */
   createFunding = async (req, res) => {
     try {
+      if (req.user?.companyId && req.body?.companyId && req.user.companyId !== req.body.companyId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: You do not have access to this company'
+        });
+      }
       const fundingRound = await fundingService.createFunding(req.body);
       return res.status(201).json(fundingRound);
     } catch (error) {
@@ -51,6 +59,12 @@ class FundingController {
     try {
       const { id } = req.params;
       const fundingRound = await fundingService.getFundingById(id);
+      if (req.user?.companyId && fundingRound.companyId !== req.user.companyId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: You do not have access to this funding round'
+        });
+      }
       return res.status(200).json(fundingRound);
     } catch (error) {
       return this._handleError(res, error);
@@ -79,6 +93,12 @@ class FundingController {
   getFundingByCompanyId = async (req, res) => {
     try {
       const { companyId } = req.params;
+      if (req.user?.companyId && req.user.companyId !== companyId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: You do not have access to this company'
+        });
+      }
       const fundingRounds = await fundingService.getFundingByCompanyId(companyId);
       return res.status(200).json(fundingRounds);
     } catch (error) {
@@ -94,6 +114,15 @@ class FundingController {
   updateFunding = async (req, res) => {
     try {
       const { id } = req.params;
+      if (req.user?.companyId) {
+        const existing = await fundingService.getFundingById(id);
+        if (existing && existing.companyId !== req.user.companyId) {
+          return res.status(403).json({
+            success: false,
+            message: 'Forbidden: You do not have access to this funding round'
+          });
+        }
+      }
       const updatedFundingRound = await fundingService.updateFunding(id, req.body);
       return res.status(200).json(updatedFundingRound);
     } catch (error) {
@@ -109,6 +138,15 @@ class FundingController {
   deleteFunding = async (req, res) => {
     try {
       const { id } = req.params;
+      if (req.user?.companyId) {
+        const existing = await fundingService.getFundingById(id);
+        if (existing && existing.companyId !== req.user.companyId) {
+          return res.status(403).json({
+            success: false,
+            message: 'Forbidden: You do not have access to this funding round'
+          });
+        }
+      }
       const result = await fundingService.deleteFunding(id);
       return res.status(200).json(result);
     } catch (error) {

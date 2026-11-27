@@ -6,12 +6,14 @@ import 'package:runway_iq/features/company/domain/models/company.dart';
 import 'package:runway_iq/features/treasury/data/repositories/treasury_repository.dart';
 import 'package:runway_iq/features/treasury/domain/models/treasury_investment.dart';
 import 'package:runway_iq/features/treasury/domain/models/market_quote.dart';
+import 'package:runway_iq/features/treasury/domain/models/treasury_portfolio_summary.dart';
 import 'package:runway_iq/screens/treasury_screen.dart';
 
 class MockTreasuryRepository extends TreasuryRepository {
   List<TreasuryInvestment> investmentsToReturn = [];
   Map<String, MarketQuote> quotesToReturn = {};
   Map<String, Exception> quoteErrorsToThrow = {};
+  TreasuryPortfolioSummary? portfolioSummaryToReturn;
 
   final List<String> quoteCalls = [];
   final List<bool?> forceRefreshCalls = [];
@@ -19,6 +21,14 @@ class MockTreasuryRepository extends TreasuryRepository {
   @override
   Future<List<TreasuryInvestment>> getTreasuryInvestmentsByCompany(String companyId) async {
     return investmentsToReturn;
+  }
+
+  @override
+  Future<TreasuryPortfolioSummary> getPortfolioSummary(String companyId, {bool? forceRefresh}) async {
+    if (portfolioSummaryToReturn != null) {
+      return portfolioSummaryToReturn!;
+    }
+    throw NotFoundException('Summary not configured in test');
   }
 
   @override
@@ -558,6 +568,179 @@ void main() {
       // Assert second call requested with forceRefresh: true
       expect(mockRepo.quoteCalls.length, 2);
       expect(mockRepo.forceRefreshCalls.last, true);
+    });
+
+    testWidgets('displays native and FX-converted base-currency values for foreign holdings', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final eurStock = TreasuryInvestment(
+        id: 'eur-fx-1',
+        companyId: 'test-comp-1',
+        assetType: AssetType.stock,
+        name: 'SAP SE',
+        ticker: 'SAP',
+        units: 10.0,
+        purchasePrice: 100.0,
+        totalInvested: 1000.0,
+        currency: TreasuryCurrency.eur,
+        investmentDate: DateTime(2026, 2, 1),
+      );
+
+      mockRepo.investmentsToReturn = [eurStock];
+      mockRepo.quotesToReturn['eur-fx-1'] = MarketQuote(
+        investmentId: 'eur-fx-1',
+        companyId: 'test-comp-1',
+        name: 'SAP SE',
+        assetType: 'STOCK',
+        ticker: 'SAP',
+        price: 150.0,
+        currency: 'EUR',
+        units: 10.0,
+        currentValue: 1500.0,
+        totalInvested: 1000.0,
+        baseCurrency: 'USD',
+        nativeInvested: 1000.0,
+        nativeCurrentValue: 1500.0,
+        nativeUnrealizedPnl: 500.0,
+        fxRate: 1.10,
+        convertedInvested: 1100.0,
+        convertedCurrentValue: 1650.0,
+        convertedUnrealizedPnl: 550.0,
+        fxStatus: 'LIVE',
+        retrievedAt: DateTime.now(),
+      );
+
+      mockRepo.portfolioSummaryToReturn = const TreasuryPortfolioSummary(
+        baseCurrency: 'USD',
+        portfolioValue: 1650.0,
+        totalInvested: 1100.0,
+        investmentGainLoss: 550.0,
+        investmentGainLossPercent: 50.0,
+        unconvertedCount: 0,
+        hasUnconvertedHoldings: false,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TreasuryScreen(
+            treasuryRepository: mockRepo,
+            companyRepository: mockCompanyRepo,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Native EUR values are visible
+      expect(find.text('Market: €150.00'), findsOneWidget);
+      expect(find.text('Value: €1500.00'), findsOneWidget);
+
+      // Converted USD equivalent and Live FX rate chip are displayed
+      expect(find.textContaining('USD Equivalent: \$1650.00'), findsOneWidget);
+      expect(find.textContaining('1 EUR = 1.1000 USD • Live FX'), findsOneWidget);
+      expect(find.textContaining('Includes 1 FX-converted holding(s) in USD.'), findsOneWidget);
+
+      // Aggregate Market Assets Valuation uses converted USD totals ($1650.00, Cost Basis $1100.00)
+      expect(find.text('\$1650.00'), findsOneWidget);
+      expect(find.textContaining('Cost Basis: \$1100.00'), findsOneWidget);
+    });
+
+    testWidgets('flags unconverted foreign holding explicitly when FX rate is unavailable', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final usdStock = TreasuryInvestment(
+        id: 'usd-1',
+        companyId: 'test-comp-1',
+        assetType: AssetType.stock,
+        name: 'Apple Inc.',
+        ticker: 'AAPL',
+        units: 10.0,
+        purchasePrice: 100.0,
+        totalInvested: 1000.0,
+        currency: TreasuryCurrency.usd,
+        investmentDate: DateTime(2026, 2, 1),
+      );
+
+      final inrStock = TreasuryInvestment(
+        id: 'inr-1',
+        companyId: 'test-comp-1',
+        assetType: AssetType.stock,
+        name: 'Infosys Ltd',
+        ticker: 'INFY',
+        units: 10.0,
+        purchasePrice: 1500.0,
+        totalInvested: 15000.0,
+        currency: TreasuryCurrency.inr,
+        investmentDate: DateTime(2026, 2, 1),
+      );
+
+      mockRepo.investmentsToReturn = [usdStock, inrStock];
+      mockRepo.quotesToReturn['usd-1'] = MarketQuote(
+        investmentId: 'usd-1',
+        companyId: 'test-comp-1',
+        name: 'Apple Inc.',
+        assetType: 'STOCK',
+        ticker: 'AAPL',
+        price: 120.0,
+        currency: 'USD',
+        units: 10.0,
+        currentValue: 1200.0,
+        totalInvested: 1000.0,
+        baseCurrency: 'USD',
+        fxRate: 1.0,
+        fxStatus: 'IDENTITY',
+        retrievedAt: DateTime.now(),
+      );
+      mockRepo.quotesToReturn['inr-1'] = MarketQuote(
+        investmentId: 'inr-1',
+        companyId: 'test-comp-1',
+        name: 'Infosys Ltd',
+        assetType: 'STOCK',
+        ticker: 'INFY',
+        price: 1600.0,
+        currency: 'INR',
+        units: 10.0,
+        currentValue: 16000.0,
+        totalInvested: 15000.0,
+        baseCurrency: 'USD',
+        fxRate: null,
+        fxStatus: 'UNAVAILABLE',
+        fxError: 'FX provider unreachable',
+        retrievedAt: DateTime.now(),
+      );
+
+      mockRepo.portfolioSummaryToReturn = const TreasuryPortfolioSummary(
+        baseCurrency: 'USD',
+        portfolioValue: 1200.0,
+        totalInvested: 1000.0,
+        unconvertedCount: 1,
+        hasUnconvertedHoldings: true,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TreasuryScreen(
+            treasuryRepository: mockRepo,
+            companyRepository: mockCompanyRepo,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Only the USD holding ($1200) is included in USD aggregate totals (INR 16000 is NOT silently summed)
+      expect(find.text('\$1200.00'), findsOneWidget);
+      expect(find.text('1 market holdings (USD)'), findsOneWidget);
+      expect(find.textContaining('1 foreign-currency holding(s) excluded from aggregate totals (FX rate unavailable).'), findsOneWidget);
+      expect(find.text('Unconverted (INR → USD FX unavailable)'), findsOneWidget);
     });
   });
 }

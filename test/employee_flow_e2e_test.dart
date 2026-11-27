@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:runway_iq/core/network/api_exceptions.dart';
 import 'package:runway_iq/features/company/data/repositories/company_repository.dart';
 import 'package:runway_iq/features/company/domain/models/company.dart';
@@ -13,6 +14,9 @@ import 'package:runway_iq/features/expense/data/repositories/expense_repository.
 import 'package:runway_iq/features/expense/domain/models/expense.dart';
 import 'package:runway_iq/features/treasury/data/repositories/treasury_repository.dart';
 import 'package:runway_iq/features/treasury/domain/models/treasury_investment.dart';
+import 'package:runway_iq/features/dashboard/data/repositories/dashboard_repository.dart';
+import 'package:runway_iq/features/dashboard/domain/models/dashboard_data.dart';
+import 'package:runway_iq/features/dashboard/domain/models/burn_trend.dart';
 import 'package:runway_iq/features/onboarding/presentation/steps/team_setup_step.dart';
 import 'package:runway_iq/screens/dashboard_screen.dart';
 import 'package:runway_iq/screens/employees_screen.dart';
@@ -129,6 +133,88 @@ class MockE2ETreasuryRepository extends TreasuryRepository {
   }
 }
 
+class MockE2EDashboardRepository extends DashboardRepository {
+  final MockE2ECompanyRepository companyRepo;
+  final MockE2EFundingRepository fundingRepo;
+  final MockE2EExpenseRepository expenseRepo;
+  final MockE2EEmployeeRepository employeeRepo;
+
+  MockE2EDashboardRepository({
+    required this.companyRepo,
+    required this.fundingRepo,
+    required this.expenseRepo,
+    required this.employeeRepo,
+  });
+
+  @override
+  Future<DashboardData> getDashboardData(String companyId) async {
+    final funding = await fundingRepo.getFundingRoundsByCompany(companyId);
+    final expenses = await expenseRepo.getExpensesByCompany(companyId);
+    final employees = await employeeRepo.getEmployeesByCompany(companyId);
+
+    final totalRaised = funding.fold(0.0, (sum, r) => sum + r.amountRaised);
+    final totalExpenses = expenses.fold(0.0, (sum, e) => sum + e.amount);
+    final availableCash = totalRaised - totalExpenses;
+
+    final monthlyPayroll = employees
+        .where((e) => e.status == EmploymentStatus.active)
+        .fold(0.0, (sum, e) => sum + (e.annualSalary / 12));
+    final monthlyExpenses = expenses.fold(0.0, (sum, e) => sum + e.amount);
+    final monthlyBurn = monthlyPayroll + monthlyExpenses;
+
+    final runwayMonths = monthlyBurn > 0 ? (availableCash / monthlyBurn).round() : null;
+
+    final activities = <DashboardActivityItem>[];
+    for (final r in funding) {
+      activities.add(DashboardActivityItem(
+        title: '${r.roundType.displayName} Round',
+        subtitle: '${r.closedAt.month}/${r.closedAt.day}',
+        trailing: '+${r.amountRaised}',
+        isPositive: true,
+        date: r.closedAt,
+      ));
+    }
+    for (final exp in expenses) {
+      activities.add(DashboardActivityItem(
+        title: exp.title,
+        subtitle: '${exp.expenseDate.month}/${exp.expenseDate.day}',
+        trailing: '-${exp.amount}',
+        isPositive: false,
+        date: exp.expenseDate,
+      ));
+    }
+    for (final emp in employees) {
+      activities.add(DashboardActivityItem(
+        title: '${emp.fullName} (${emp.role})',
+        subtitle: '${emp.joinedAt.month}/${emp.joinedAt.day}',
+        trailing: '-${emp.annualSalary / 12}',
+        isPositive: false,
+        date: emp.joinedAt,
+      ));
+    }
+
+    return DashboardData(
+      totalRaised: totalRaised,
+      availableCash: availableCash,
+      monthlyPayroll: monthlyPayroll,
+      monthlyExpenses: monthlyExpenses,
+      monthlyBurn: monthlyBurn,
+      runwayMonths: runwayMonths,
+      totalEmployees: employees.where((e) => e.status == EmploymentStatus.active).length,
+      recentActivities: activities,
+    );
+  }
+
+  @override
+  Future<BurnTrendResponse> getBurnTrend(String companyId, {int months = 6}) async {
+    return BurnTrendResponse(
+      companyId: companyId,
+      currency: 'USD',
+      points: [],
+    );
+  }
+}
+
 void main() {
   late MockE2ECompanyRepository companyRepo;
   late MockE2EEmployeeRepository employeeRepo;
@@ -136,6 +222,7 @@ void main() {
   late MockE2EFundingRepository fundingRepo;
   late MockE2EExpenseRepository expenseRepo;
   late MockE2ETreasuryRepository treasuryRepo;
+  late MockE2EDashboardRepository dashboardRepo;
 
   final activeCompany = Company(
     id: 'comp-e2e-1',
@@ -145,12 +232,19 @@ void main() {
   );
 
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     companyRepo = MockE2ECompanyRepository()..companies = [activeCompany];
     employeeRepo = MockE2EEmployeeRepository();
     departmentRepo = MockE2EDepartmentRepository();
     fundingRepo = MockE2EFundingRepository();
     expenseRepo = MockE2EExpenseRepository();
     treasuryRepo = MockE2ETreasuryRepository();
+    dashboardRepo = MockE2EDashboardRepository(
+      companyRepo: companyRepo,
+      fundingRepo: fundingRepo,
+      expenseRepo: expenseRepo,
+      employeeRepo: employeeRepo,
+    );
   });
 
   group('Phase 5 — Step 6: Employee End-to-End Testing', () {
@@ -163,6 +257,7 @@ void main() {
           home: EmployeesScreen(
             companyRepository: companyRepo,
             employeeRepository: employeeRepo,
+            departmentRepository: departmentRepo,
           ),
         ),
       );
@@ -210,9 +305,12 @@ void main() {
       expect(find.text('Lead Compiler Engineer • Engineering'), findsOneWidget);
       expect(find.text('\$180k/yr'), findsNWidgets(2)); // Avg salary stat & tile
       expect(find.text('\$15k'), findsOneWidget); // Monthly payroll: 180k / 12
-      expect(find.text('1'), findsNWidgets(2)); // Headcount and directory member count
+      expect(find.text('1'), findsOneWidget); // Headcount stat
+      expect(find.text('1 member'), findsOneWidget); // Directory member count
 
       // 1.7 Update Employee: Tap popup menu -> Edit
+      ScaffoldMessenger.of(tester.element(find.byType(EmployeesScreen))).clearSnackBars();
+      await tester.pumpAndSettle();
       final popupMenu = find.byType(PopupMenuButton<String>);
       await tester.tap(popupMenu);
       await tester.pumpAndSettle();
@@ -245,6 +343,8 @@ void main() {
       expect(find.text('\$20k'), findsOneWidget); // 240k / 12
 
       // 1.8 Delete Employee: Tap popup menu -> Delete -> Cancel
+      ScaffoldMessenger.of(tester.element(find.byType(EmployeesScreen))).clearSnackBars();
+      await tester.pumpAndSettle();
       await tester.tap(find.byType(PopupMenuButton<String>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Delete'));
@@ -303,8 +403,8 @@ void main() {
       await tester.ensureVisible(submitBtn);
 
       // Simulate rapid double tap
-      await tester.tap(submitBtn);
-      await tester.tap(submitBtn);
+      await tester.tap(submitBtn, warnIfMissed: false);
+      await tester.tap(submitBtn, warnIfMissed: false);
       await tester.pumpAndSettle();
 
       // Confirm only 1 employee record created (no duplicate)
@@ -320,6 +420,7 @@ void main() {
           home: EmployeesScreen(
             companyRepository: companyRepo,
             employeeRepository: employeeRepo,
+            departmentRepository: departmentRepo,
           ),
         ),
       );
@@ -369,6 +470,7 @@ void main() {
           home: EmployeesScreen(
             companyRepository: companyRepo,
             employeeRepository: employeeRepo,
+            departmentRepository: departmentRepo,
           ),
         ),
       );
@@ -384,6 +486,7 @@ void main() {
           home: EmployeesScreen(
             companyRepository: companyRepo,
             employeeRepository: employeeRepo,
+            departmentRepository: departmentRepo,
           ),
         ),
       );
@@ -435,6 +538,7 @@ void main() {
               expenseRepository: expenseRepo,
               employeeRepository: employeeRepo,
               treasuryRepository: treasuryRepo,
+              dashboardRepository: dashboardRepo,
             ),
           ),
         ),

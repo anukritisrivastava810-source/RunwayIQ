@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../core/auth/token_storage.dart';
 import '../features/company/data/repositories/company_repository.dart';
 import '../features/company/domain/models/company.dart';
 import '../features/scenario/data/repositories/scenario_repository.dart';
@@ -31,6 +32,7 @@ class _RunwayScreenState extends State<RunwayScreen> {
   bool _isUpdatingScenario = false;
   bool _isDeletingScenario = false;
   String? _errorMessage;
+  String? _scenariosError;
 
   Company? _company;
   SimulationResult? _baselineResult;
@@ -68,6 +70,7 @@ class _RunwayScreenState extends State<RunwayScreen> {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
+      _scenariosError = null;
     });
 
     try {
@@ -82,13 +85,22 @@ class _RunwayScreenState extends State<RunwayScreen> {
         return;
       }
 
-      final company = companies.first;
+      Company company = companies.first;
+      if (companies.length > 1) {
+        final savedCompanyId = await TokenStorage.getCompanyId();
+        if (savedCompanyId != null && savedCompanyId.isNotEmpty) {
+          company = companies.firstWhere(
+            (c) => c.id == savedCompanyId,
+            orElse: () => companies.first,
+          );
+        }
+      }
 
       final results = await Future.wait([
         _scenarioRepo
             .getScenariosByCompany(company.id!)
             .then<Object>((v) => v)
-            .catchError((e) => <Scenario>[]),
+            .catchError((e) => e),
         _scenarioRepo
             .simulate(companyId: company.id!)
             .then<Object>((v) => v)
@@ -97,8 +109,16 @@ class _RunwayScreenState extends State<RunwayScreen> {
 
       if (!mounted) return;
 
-      final scenarios = results[0] as List<Scenario>;
+      final scenariosOrError = results[0];
       final baselineOrError = results[1];
+
+      List<Scenario> scenarios = [];
+      String? scenariosError;
+      if (scenariosOrError is List<Scenario>) {
+        scenarios = scenariosOrError;
+      } else if (scenariosOrError is Exception) {
+        scenariosError = scenariosOrError.toString();
+      }
 
       SimulationResult? baseline;
       String? baselineError;
@@ -111,6 +131,7 @@ class _RunwayScreenState extends State<RunwayScreen> {
       setState(() {
         _company = company;
         _scenarios = scenarios;
+        _scenariosError = scenariosError;
         _baselineResult = baseline;
         _errorMessage = baselineError;
         _isLoading = false;
@@ -153,19 +174,41 @@ class _RunwayScreenState extends State<RunwayScreen> {
     }
   }
 
+  String _formatInputNumber(double value) {
+    if (value <= 0) return '';
+    return value == value.roundToDouble()
+        ? value.toStringAsFixed(0)
+        : value.toString();
+  }
+
+  double _computeSafeBaselineRunway(double? runway) {
+    if (runway == null || !runway.isFinite) return 0.0;
+    return runway.clamp(0.0, 999.99).toDouble();
+  }
+
+  double? _computeSafeSimulatedRunway(
+    SimulationFinancials? baseline,
+    double addBurn,
+    double addRevenue,
+    double addCash,
+  ) {
+    if (baseline == null) return null;
+    final simCash = baseline.cash + addCash;
+    final simBurn = baseline.burn + addBurn - addRevenue;
+    if (simBurn > 0) {
+      if (simCash <= 0) return 0.0;
+      return (simCash / simBurn).clamp(0.0, 999.99).toDouble();
+    }
+    return simCash <= 0 ? 0.0 : null;
+  }
+
   Future<void> _loadSavedScenarioSimulation(Scenario scenario) async {
     if (_isBusy) return;
     setState(() {
       _selectedScenario = scenario;
-      _burnController.text = scenario.additionalBurn > 0
-          ? scenario.additionalBurn.toStringAsFixed(0)
-          : '';
-      _revenueController.text = scenario.additionalRevenue > 0
-          ? scenario.additionalRevenue.toStringAsFixed(0)
-          : '';
-      _cashController.text = scenario.additionalCash > 0
-          ? scenario.additionalCash.toStringAsFixed(0)
-          : '';
+      _burnController.text = _formatInputNumber(scenario.additionalBurn);
+      _revenueController.text = _formatInputNumber(scenario.additionalRevenue);
+      _cashController.text = _formatInputNumber(scenario.additionalCash);
       _isSimulating = true;
     });
 
@@ -173,6 +216,9 @@ class _RunwayScreenState extends State<RunwayScreen> {
       final result = await _scenarioRepo.simulate(
         companyId: _company!.id!,
         scenarioId: scenario.id,
+        additionalBurn: scenario.additionalBurn,
+        additionalRevenue: scenario.additionalRevenue,
+        additionalCash: scenario.additionalCash,
       );
       if (!mounted) return;
       setState(() {
@@ -203,10 +249,16 @@ class _RunwayScreenState extends State<RunwayScreen> {
       baseCash: baseline?.cash ?? 0.0,
       baseMonthlyBurn: baseline?.burn ?? 0.0,
       baseMonthlyRevenue: 0.0,
-      baseRunwayMonths: baseline?.runway ?? 0.0,
+      baseRunwayMonths: _computeSafeBaselineRunway(baseline?.runway),
       additionalBurn: addBurn,
       additionalRevenue: addRevenue,
       additionalCash: addCash,
+      simulatedRunway: _computeSafeSimulatedRunway(
+        baseline,
+        addBurn,
+        addRevenue,
+        addCash,
+      ),
       currency: _company!.currency,
     );
 
@@ -219,6 +271,7 @@ class _RunwayScreenState extends State<RunwayScreen> {
       if (!mounted) return;
       setState(() {
         _scenarios = refreshed;
+        _scenariosError = null;
         _selectedScenario = created;
         _isSavingScenario = false;
       });
@@ -248,21 +301,45 @@ class _RunwayScreenState extends State<RunwayScreen> {
 
     setState(() => _isUpdatingScenario = true);
     try {
+      final baseline = _baselineResult?.baseline;
       final updated = _selectedScenario!.copyWith(
         name: confirmedName,
+        baseCash: baseline?.cash ?? _selectedScenario!.baseCash,
+        baseMonthlyBurn: baseline?.burn ?? _selectedScenario!.baseMonthlyBurn,
+        baseRunwayMonths: baseline != null
+            ? _computeSafeBaselineRunway(baseline.runway)
+            : _selectedScenario!.baseRunwayMonths,
         additionalBurn: addBurn,
         additionalRevenue: addRevenue,
         additionalCash: addCash,
+        simulatedRunway: _computeSafeSimulatedRunway(
+          baseline,
+          addBurn,
+          addRevenue,
+          addCash,
+        ),
       );
       final result =
           await _scenarioRepo.updateScenario(updated.id!, updated);
       if (!mounted) return;
       final refreshed =
           await _scenarioRepo.getScenariosByCompany(_company!.id!);
+      final SimulationResult? simResult = await _scenarioRepo
+          .simulate(
+            companyId: _company!.id!,
+            scenarioId: result.id,
+            additionalBurn: addBurn,
+            additionalRevenue: addRevenue,
+            additionalCash: addCash,
+          )
+          .then<SimulationResult?>((v) => v)
+          .catchError((_) => _simulationResult);
       if (!mounted) return;
       setState(() {
         _scenarios = refreshed;
+        _scenariosError = null;
         _selectedScenario = result;
+        _simulationResult = simResult;
         _isUpdatingScenario = false;
       });
       _showMessage('Scenario updated successfully');
@@ -360,13 +437,13 @@ class _RunwayScreenState extends State<RunwayScreen> {
   }
 
   String _formatRunway(double? runway) {
-    if (runway == null) return '∞';
+    if (runway == null || !runway.isFinite) return '∞';
     if (runway <= 0) return '0';
     return runway.toStringAsFixed(1);
   }
 
   String _runwayLabel(double? runway) {
-    if (runway == null) return 'Unlimited';
+    if (runway == null || !runway.isFinite) return 'Unlimited';
     if (runway <= 0) return 'Depleted';
     return 'Months';
   }
@@ -435,9 +512,9 @@ class _RunwayScreenState extends State<RunwayScreen> {
     final simulated = _simulationResult?.simulated;
     final currency = _company?.currency ?? 'USD';
 
-    final displayRunway = simulated?.runway ?? baseline?.runway;
-    final displayCash = simulated?.cash ?? baseline?.cash ?? 0.0;
-    final displayBurn = simulated?.burn ?? baseline?.burn ?? 0.0;
+    final displayRunway = simulated != null ? simulated.runway : baseline?.runway;
+    final displayCash = simulated != null ? simulated.cash : (baseline?.cash ?? 0.0);
+    final displayBurn = simulated != null ? simulated.burn : (baseline?.burn ?? 0.0);
 
     final progressValue = displayRunway == null
         ? 1.0
@@ -646,7 +723,27 @@ class _RunwayScreenState extends State<RunwayScreen> {
               ),
               const SizedBox(height: 12),
 
-              if (_scenarios.isEmpty)
+              if (_scenariosError != null && _scenarios.isEmpty)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      children: [
+                        Icon(Icons.cloud_off_outlined,
+                            size: 40, color: theme.colorScheme.error),
+                        const SizedBox(height: 8),
+                        Text('Failed to load saved scenarios.',
+                            style: theme.textTheme.bodyMedium),
+                        const SizedBox(height: 12),
+                        OutlinedButton(
+                          onPressed: _loadInitialData,
+                          child: const Text('Retry'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else if (_scenarios.isEmpty)
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(24),

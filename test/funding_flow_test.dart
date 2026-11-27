@@ -1,11 +1,29 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:runway_iq/features/company/data/repositories/company_repository.dart';
+import 'package:runway_iq/features/company/domain/models/company.dart';
+import 'package:runway_iq/features/funding/data/repositories/funding_round_repository.dart';
 import 'package:runway_iq/features/funding/domain/models/funding_round.dart';
 import 'package:runway_iq/features/onboarding/presentation/steps/funding_step.dart';
 import 'package:runway_iq/screens/funding_screen.dart';
 import 'package:runway_iq/theme/app_theme.dart';
 
+class _MockFundingCompanyRepo extends CompanyRepository {
+  @override
+  Future<List<Company>> getCompanies() async => [];
+}
+
+class _MockFundingRoundRepo extends FundingRoundRepository {
+  @override
+  Future<List<FundingRound>> getFundingRoundsByCompany(String companyId) async => [];
+}
+
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
   group('FundingRoundType.fromDisplayName tests', () {
     test('parses common round display names correctly', () {
       expect(FundingRoundType.fromDisplayName('Pre-seed'), FundingRoundType.preSeed);
@@ -82,16 +100,23 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.lightTheme,
-          home: const FundingScreen(),
+          home: FundingScreen(
+            companyRepository: _MockFundingCompanyRepo(),
+            fundingRoundRepository: _MockFundingRoundRepo(),
+          ),
         ),
       );
 
-      // Fast-forward past network timeouts from initState
-      await tester.pump(const Duration(seconds: 16));
       await tester.pumpAndSettle();
 
       expect(find.byType(FloatingActionButton), findsOneWidget);
-      expect(find.byIcon(Icons.add), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(FloatingActionButton),
+          matching: find.byIcon(Icons.add),
+        ),
+        findsOneWidget,
+      );
     });
   });
 }

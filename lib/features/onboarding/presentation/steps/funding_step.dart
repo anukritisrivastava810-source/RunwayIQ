@@ -164,9 +164,7 @@ class _FundingStepState extends State<FundingStep> {
         roundType: FundingRoundType.fromDisplayName(_round),
         amountRaised: _amount,
         currency: FundingCurrency.fromJson(_currency),
-        equityPercent: _equityPercentage > 0
-            ? (_equityPercentage > 1 ? _equityPercentage / 100 : _equityPercentage)
-            : null,
+        equityPercent: _equityPercentage > 0 ? _equityPercentage : null,
         closedAt: _closedAt,
         notes: _notes.trim().isNotEmpty ? _notes.trim() : null,
       );

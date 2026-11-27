@@ -53,6 +53,7 @@ class _TeamSetupStepState extends State<TeamSetupStep> {
   EmploymentStatus _status = EmploymentStatus.active;
   DateTime _joinedAt = DateTime.now();
   bool _isSubmitting = false;
+  bool _isSuccess = false;
 
   late final List<String> _departmentOptions = [
     'Engineering',
@@ -129,13 +130,15 @@ class _TeamSetupStepState extends State<TeamSetupStep> {
   }
 
   Future<void> _submitStandalone() async {
-    if (_isSubmitting) return;
-    if (!_formKey.currentState!.validate()) return;
+    if (_isSubmitting || _isSuccess) return;
+    _isSubmitting = true;
+    if (!_formKey.currentState!.validate()) {
+      _isSubmitting = false;
+      return;
+    }
     _formKey.currentState!.save();
 
-    setState(() {
-      _isSubmitting = true;
-    });
+    setState(() {});
 
     try {
       // 1. Resolve active Company ID
@@ -189,15 +192,23 @@ class _TeamSetupStepState extends State<TeamSetupStep> {
           currency: EmployeeCurrency.fromJson(_currency),
           status: _status,
           joinedAt: _joinedAt,
+          department: Department(
+            id: departmentId,
+            companyId: activeCompanyId,
+            name: _departmentName.trim(),
+          ),
         );
 
         await _employeeRepository.updateEmployee(widget.employee!.id!, updatedEmployee);
+        _isSuccess = true;
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Employee updated successfully!')),
           );
-          Navigator.of(context).pop(true);
+          if (Navigator.of(context).canPop()) {
+            Navigator.of(context).pop(true);
+          }
         }
       } else {
         final newEmployee = Employee(
@@ -211,15 +222,23 @@ class _TeamSetupStepState extends State<TeamSetupStep> {
           currency: EmployeeCurrency.fromJson(_currency),
           status: _status,
           joinedAt: _joinedAt,
+          department: Department(
+            id: departmentId,
+            companyId: activeCompanyId,
+            name: _departmentName.trim(),
+          ),
         );
 
         await _employeeRepository.createEmployee(newEmployee);
+        _isSuccess = true;
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Employee added successfully!')),
           );
-          Navigator.of(context).pop(true);
+          if (Navigator.of(context).canPop()) {
+            Navigator.of(context).pop(true);
+          }
         }
       }
     } on ApiException catch (e) {

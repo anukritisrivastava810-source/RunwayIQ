@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'dashboard_screen.dart';
+import '../core/auth/token_storage.dart';
 import '../features/company/data/repositories/company_repository.dart';
 import '../features/company/domain/models/company.dart';
 import '../features/treasury/data/repositories/treasury_repository.dart';
 import '../features/treasury/domain/models/treasury_investment.dart';
 import '../features/treasury/domain/models/market_quote.dart';
+import '../features/treasury/domain/models/treasury_portfolio_summary.dart';
 import '../features/onboarding/presentation/steps/treasury_step.dart';
 import '../widgets/stats_card.dart';
 import '../core/network/api_exceptions.dart';
@@ -31,6 +33,7 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
   String _errorMessage = '';
   Company? _activeCompany;
   List<TreasuryInvestment> _investments = [];
+  TreasuryPortfolioSummary? _portfolioSummary;
 
   // Market quotes state
   final Map<String, MarketQuote> _quotes = {};
@@ -57,13 +60,34 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
       if (companies.isEmpty) {
         _activeCompany = null;
         _investments = [];
+        _portfolioSummary = null;
       } else {
-        _activeCompany = companies.first;
+        Company selected = companies.first;
+        if (companies.length > 1) {
+          final savedCompanyId = await TokenStorage.getCompanyId();
+          if (savedCompanyId != null && savedCompanyId.isNotEmpty) {
+            selected = companies.firstWhere(
+              (c) => c.id == savedCompanyId,
+              orElse: () => companies.first,
+            );
+          }
+        }
+        _activeCompany = selected;
         final companyId = _activeCompany!.id;
         if (companyId != null && companyId.isNotEmpty) {
-          _investments = await _treasuryRepo.getTreasuryInvestmentsByCompany(companyId);
+          _investments =
+              await _treasuryRepo.getTreasuryInvestmentsByCompany(companyId);
+          // Fetch FX-converted portfolio summary best-effort so foreign holdings
+          // show converted base-currency totals without breaking single-currency fallbacks.
+          try {
+            _portfolioSummary =
+                await _treasuryRepo.getPortfolioSummary(companyId);
+          } catch (_) {
+            _portfolioSummary = null;
+          }
         } else {
           _investments = [];
+          _portfolioSummary = null;
         }
       }
 
@@ -225,10 +249,23 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
   }
 
   // ---------------------------------------------------------------------------
-  // Currency-Scoped Market Portfolio Calculations
-  // Only aggregates investments in the company's base currency to prevent distortion
+  // Currency-Scoped & FX-Converted Portfolio Calculations
+  // Includes foreign holdings only when a live/cached/stale FX rate exists.
   // ---------------------------------------------------------------------------
-  String get _companyCurrency => _activeCompany?.currency.toUpperCase() ?? 'USD';
+  String get _companyCurrency =>
+      (_portfolioSummary?.baseCurrency ?? _activeCompany?.currency ?? 'USD')
+          .toUpperCase();
+
+  TreasuryHoldingValuation? _holdingValuationFor(String? investmentId) {
+    if (investmentId == null || _portfolioSummary == null) return null;
+    for (final h in _portfolioSummary!.holdings) {
+      if (h.id == investmentId) return h;
+    }
+    return null;
+  }
+
+  List<TreasuryInvestment> get _allMarketInvestments =>
+      _investments.where((inv) => inv.assetType.isMarketPriced).toList();
 
   List<TreasuryInvestment> get _companyCurrencyMarketInvestments =>
       _investments.where((inv) =>
@@ -240,31 +277,76 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
           inv.assetType.isMarketPriced &&
           inv.currency.value.toUpperCase() != _companyCurrency).toList();
 
-  double get _marketTotalInvested =>
-      _companyCurrencyMarketInvestments.fold(0.0, (sum, inv) => sum + inv.totalInvested);
+  ({
+    double totalInvested,
+    double? currentValue,
+    int includedCount,
+    int convertedForeignCount,
+    int unconvertedForeignCount,
+  }) get _marketBaseValuation {
+    double investedSum = 0.0;
+    double valueSum = 0.0;
+    bool hasAnyValuation = false;
+    int included = 0;
+    int convertedForeign = 0;
+    int unconvertedForeign = 0;
 
-  double? get _marketCurrentValue {
-    final list = _companyCurrencyMarketInvestments;
-    if (list.isEmpty) return null;
-
-    double sum = 0.0;
-    bool hasValuation = false;
-
-    for (final inv in list) {
+    for (final inv in _allMarketInvestments) {
+      final isForeign = inv.currency.value.toUpperCase() != _companyCurrency;
       final quote = inv.id != null ? _quotes[inv.id] : null;
-      if (quote != null && quote.currentValue != null) {
-        sum += quote.currentValue!;
-        hasValuation = true;
-      } else if (inv.currentValue != null) {
-        sum += inv.currentValue!;
-        hasValuation = true;
+      final summaryHolding = _holdingValuationFor(inv.id);
+
+      if (!isForeign) {
+        included++;
+        investedSum += inv.totalInvested;
+        if (quote != null && quote.currentValue != null) {
+          valueSum += quote.currentValue!;
+          hasAnyValuation = true;
+        } else if (inv.currentValue != null) {
+          valueSum += inv.currentValue!;
+          hasAnyValuation = true;
+        } else {
+          valueSum += inv.totalInvested;
+        }
+        continue;
+      }
+
+      // Foreign currency holding: use quote FX if available, else summary FX.
+      if (quote != null &&
+          quote.isFxConverted &&
+          quote.convertedInvested != null &&
+          quote.convertedCurrentValue != null) {
+        included++;
+        convertedForeign++;
+        investedSum += quote.convertedInvested!;
+        valueSum += quote.convertedCurrentValue!;
+        hasAnyValuation = true;
+      } else if (summaryHolding != null &&
+          summaryHolding.isConverted &&
+          summaryHolding.convertedInvested != null &&
+          summaryHolding.convertedCurrentValue != null) {
+        included++;
+        convertedForeign++;
+        investedSum += summaryHolding.convertedInvested!;
+        valueSum += summaryHolding.convertedCurrentValue!;
+        hasAnyValuation = true;
       } else {
-        sum += inv.totalInvested;
+        unconvertedForeign++;
       }
     }
 
-    return hasValuation ? sum : null;
+    return (
+      totalInvested: investedSum,
+      currentValue: hasAnyValuation ? valueSum : null,
+      includedCount: included,
+      convertedForeignCount: convertedForeign,
+      unconvertedForeignCount: unconvertedForeign,
+    );
   }
+
+  double get _marketTotalInvested => _marketBaseValuation.totalInvested;
+
+  double? get _marketCurrentValue => _marketBaseValuation.currentValue;
 
   double? get _marketUnrealizedGainLoss {
     final val = _marketCurrentValue;
@@ -276,6 +358,22 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
     final gl = _marketUnrealizedGainLoss;
     if (gl == null || _marketTotalInvested <= 0) return null;
     return (gl / _marketTotalInvested) * 100;
+  }
+
+  double get _overallTotalTreasuryBase {
+    if (_portfolioSummary != null) {
+      return _portfolioSummary!.totalInvested;
+    }
+    return _totalInvested;
+  }
+
+  int get _overallUnconvertedCount {
+    if (_portfolioSummary != null) {
+      return _portfolioSummary!.unconvertedCount;
+    }
+    return _investments
+        .where((inv) => inv.currency.value.toUpperCase() != _companyCurrency)
+        .length;
   }
 
   String _currencyPrefix(String curr) {
@@ -296,13 +394,14 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
     }
   }
 
-  String _formatCurrency(double amount) {
+  String _formatCurrency(double amount, [String? currency]) {
+    final prefix = _currencyPrefix(currency ?? _companyCurrency);
     if (amount >= 1000000) {
-      return '\$${(amount / 1000000).toStringAsFixed(1)}M';
+      return '$prefix${(amount / 1000000).toStringAsFixed(1)}M';
     } else if (amount >= 1000) {
-      return '\$${(amount / 1000).toStringAsFixed(1)}k';
+      return '$prefix${(amount / 1000).toStringAsFixed(1)}k';
     }
-    return '\$${amount.toStringAsFixed(0)}';
+    return '$prefix${amount.toStringAsFixed(0)}';
   }
 
   String _formatAmount(double amount, String currency, {bool showSign = false, int decimals = 2}) {
@@ -387,17 +486,20 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
               // 1. Overall Total Treasury Holdings Card
               StatsCard(
                 title: 'Total Treasury Holdings',
-                value: _formatCurrency(_totalInvested),
-                trend: _weightedYield > 0
-                    ? '+${_weightedYield.toStringAsFixed(2)}% APY Avg'
-                    : '${_investments.length} Active Holdings',
+                value: _formatCurrency(_overallTotalTreasuryBase, _companyCurrency),
+                trend: _overallUnconvertedCount > 0 && _portfolioSummary != null
+                    ? '$_overallUnconvertedCount unconverted ($_companyCurrency base)'
+                    : _weightedYield > 0
+                        ? '+${_weightedYield.toStringAsFixed(2)}% APY Avg'
+                        : '${_investments.length} Active Holdings',
                 isPositive: true,
                 isHighlighted: true,
               ),
               const SizedBox(height: 16),
 
               // 2. Market Portfolio Summary Card (if market-priced assets exist)
-              if (_companyCurrencyMarketInvestments.isNotEmpty) ...[
+              if (_companyCurrencyMarketInvestments.isNotEmpty ||
+                  _foreignCurrencyMarketInvestments.isNotEmpty) ...[
                 _buildMarketValuationCard(theme),
                 const SizedBox(height: 16),
               ],
@@ -612,7 +714,7 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
                   ),
                 ),
                 Text(
-                  '${_companyCurrencyMarketInvestments.length} market holdings ($_companyCurrency)',
+                  '${_marketBaseValuation.includedCount} market holdings ($_companyCurrency)',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
                   ),
@@ -620,10 +722,21 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
               ],
             ),
 
-            if (_foreignCurrencyMarketInvestments.isNotEmpty) ...[
+            if (_marketBaseValuation.convertedForeignCount > 0) ...[
               const SizedBox(height: 6),
               Text(
-                '* ${_foreignCurrencyMarketInvestments.length} foreign-currency holding(s) listed below are excluded from aggregate totals to avoid currency conversion distortion.',
+                'Includes ${_marketBaseValuation.convertedForeignCount} FX-converted holding(s) in $_companyCurrency.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.primary,
+                  fontSize: 11,
+                ),
+              ),
+            ],
+
+            if (_marketBaseValuation.unconvertedForeignCount > 0) ...[
+              const SizedBox(height: 6),
+              Text(
+                '* ${_marketBaseValuation.unconvertedForeignCount} foreign-currency holding(s) excluded from aggregate totals (FX rate unavailable).',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: Colors.orange.shade800,
                   fontSize: 11,
@@ -648,11 +761,102 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
     return _buildMarketHolding(context, inv, theme);
   }
 
+  String _fxStatusLabel(String? status) {
+    switch (status?.toUpperCase()) {
+      case 'LIVE':
+        return 'Live FX';
+      case 'CACHED':
+        return 'Cached FX';
+      case 'STALE':
+        return 'Stale FX';
+      case 'UNAVAILABLE':
+        return 'FX unavailable';
+      default:
+        return 'FX';
+    }
+  }
+
+  Widget _buildFxStatusRow(
+    ThemeData theme, {
+    required String nativeCurrency,
+    required double? fxRate,
+    required String? fxStatus,
+    required double? convertedValue,
+    double? convertedPnl,
+  }) {
+    if (nativeCurrency.toUpperCase() == _companyCurrency) {
+      return const SizedBox.shrink();
+    }
+
+    if (fxStatus == 'UNAVAILABLE' || fxRate == null || convertedValue == null) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 4.0),
+        child: Row(
+          children: [
+            Icon(Icons.warning_amber_rounded,
+                size: 13, color: Colors.orange.shade800),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                'Unconverted ($nativeCurrency → $_companyCurrency FX unavailable)',
+                style: TextStyle(color: Colors.orange.shade800, fontSize: 11),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final isStaleFx = fxStatus?.toUpperCase() == 'STALE';
+    final statusColor =
+        isStaleFx ? Colors.orange.shade800 : theme.colorScheme.primary;
+    final pnlText = convertedPnl != null
+        ? ' • P/L: ${_formatAmount(convertedPnl, _companyCurrency, showSign: true)}'
+        : '';
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 4.0),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            '$_companyCurrency Equivalent: ${_formatAmount(convertedValue, _companyCurrency)}$pnlText',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: theme.colorScheme.onSurface.withValues(alpha: 0.8),
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+            decoration: BoxDecoration(
+              color: statusColor.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              '1 $nativeCurrency = ${fxRate.toStringAsFixed(4)} $_companyCurrency • ${_fxStatusLabel(fxStatus)}',
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                color: statusColor,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildNonMarketHolding(BuildContext context, TreasuryInvestment inv, ThemeData theme) {
     final yieldText = inv.interestRate != null
         ? '${(inv.interestRate! * 100).toStringAsFixed(2)}% APY'
         : inv.assetType.displayName;
     final notesText = inv.notes != null && inv.notes!.isNotEmpty ? ' • ${inv.notes}' : '';
+    final holdingValuation = _holdingValuationFor(inv.id);
+    final nativeCurrency = inv.currency.value.toUpperCase();
+    final isForeign = nativeCurrency != _companyCurrency;
 
     return ListTile(
       onTap: () => _openEditInvestment(inv),
@@ -666,13 +870,40 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
         child: Icon(inv.assetType.icon, color: inv.assetType.color),
       ),
       title: Text(inv.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-      subtitle: Text('$yieldText$notesText'),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('$yieldText$notesText'),
+          if (isForeign && holdingValuation != null)
+            _buildFxStatusRow(
+              theme,
+              nativeCurrency: nativeCurrency,
+              fxRate: holdingValuation.fxRate,
+              fxStatus: holdingValuation.fxStatus,
+              convertedValue: holdingValuation.convertedCurrentValue,
+            ),
+        ],
+      ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            _formatAmount(inv.totalInvested, inv.currency.value),
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+          Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                _formatAmount(inv.totalInvested, inv.currency.value),
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+              ),
+              if (isForeign &&
+                  holdingValuation != null &&
+                  holdingValuation.isConverted &&
+                  holdingValuation.convertedCurrentValue != null)
+                Text(
+                  '≈ ${_formatAmount(holdingValuation.convertedCurrentValue!, _companyCurrency)}',
+                  style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
+                ),
+            ],
           ),
           const SizedBox(width: 8),
           Icon(Icons.chevron_right, size: 18, color: theme.colorScheme.onSurface.withValues(alpha: 0.4)),
@@ -929,6 +1160,21 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
                     ],
                   ),
                   const SizedBox(height: 4),
+
+                  // Dual-currency FX Equivalent row for foreign-currency holdings
+                  if (currency.toUpperCase() != _companyCurrency) ...[
+                    _buildFxStatusRow(
+                      theme,
+                      nativeCurrency: currency,
+                      fxRate: quote?.fxRate ?? _holdingValuationFor(inv.id)?.fxRate,
+                      fxStatus: quote?.fxStatus ?? _holdingValuationFor(inv.id)?.fxStatus,
+                      convertedValue: quote?.convertedCurrentValue ??
+                          _holdingValuationFor(inv.id)?.convertedCurrentValue,
+                      convertedPnl: quote?.convertedUnrealizedPnl ??
+                          _holdingValuationFor(inv.id)?.convertedUnrealizedPnl,
+                    ),
+                    const SizedBox(height: 4),
+                  ],
 
                   // Cache / Freshness Pill
                   if (quote != null) ...[

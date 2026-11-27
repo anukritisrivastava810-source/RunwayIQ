@@ -36,6 +36,14 @@ class FundingService {
     }
 
     const data = { ...fundingData };
+    if (fundingData.equityPercent !== undefined && fundingData.equityPercent !== null) {
+      const equity = Number(fundingData.equityPercent);
+      if (isNaN(equity) || equity < 0 || equity > 100) {
+        throw new Error('Invalid value for equityPercent: must be between 0 and 100');
+      }
+      data.equityPercent = equity;
+    }
+
     if (data.closedAt) {
       const parsedDate = new Date(data.closedAt);
       if (isNaN(parsedDate.getTime())) {
@@ -110,6 +118,15 @@ class FundingService {
     }
 
     const data = { ...updateData };
+    delete data.id;
+    if (updateData.equityPercent !== undefined && updateData.equityPercent !== null) {
+      const equity = Number(updateData.equityPercent);
+      if (isNaN(equity) || equity < 0 || equity > 100) {
+        throw new Error('Invalid value for equityPercent: must be between 0 and 100');
+      }
+      data.equityPercent = equity;
+    }
+
     if (data.closedAt !== undefined && data.closedAt !== null) {
       const parsedDate = new Date(data.closedAt);
       if (isNaN(parsedDate.getTime())) {

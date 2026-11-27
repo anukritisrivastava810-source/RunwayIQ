@@ -13,16 +13,22 @@ class CompanyRepository {
    * @returns {Promise<Object>} The created company object
    */
   async create(companyData) {
-    console.log(companyData);
-    console.log(companyData.foundedAt);
-    console.log(companyData.foundedAt instanceof Date);
-
-    if (companyData.foundedAt instanceof Date) {
-        console.log(companyData.foundedAt.toISOString());
-    }
-
     return await prisma.company.create({
       data: companyData,
+    });
+  }
+
+  async findFinancialBaseline(companyId) {
+    return await prisma.companyFinancialBaseline.findUnique({
+      where: { companyId },
+    });
+  }
+
+  async upsertFinancialBaseline(companyId, data) {
+    return await prisma.companyFinancialBaseline.upsert({
+      where: { companyId },
+      create: { companyId, ...data },
+      update: data,
     });
   }
 

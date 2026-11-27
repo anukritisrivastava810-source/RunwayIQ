@@ -23,9 +23,9 @@
         <div class='clearfix'>
             
             <div class='fl pad1y space-right2'>
-                <span class="strong">0% </span>
+                <span class="strong">83.33% </span>
                 <span class="quiet">Statements</span>
-                <span class='fraction'>0/6</span>
+                <span class='fraction'>5/6</span>
             </div>
         
             
@@ -37,16 +37,16 @@
         
             
             <div class='fl pad1y space-right2'>
-                <span class="strong">0% </span>
+                <span class="strong">83.33% </span>
                 <span class="quiet">Functions</span>
-                <span class='fraction'>0/6</span>
+                <span class='fraction'>5/6</span>
             </div>
         
             
             <div class='fl pad1y space-right2'>
-                <span class="strong">0% </span>
+                <span class="strong">83.33% </span>
                 <span class="quiet">Lines</span>
-                <span class='fraction'>0/6</span>
+                <span class='fraction'>5/6</span>
             </div>
         
             
@@ -61,7 +61,7 @@
             </div>
         </template>
     </div>
-    <div class='status-line low'></div>
+    <div class='status-line high'></div>
     <pre><table class="coverage">
 <tr><td class="line-count quiet"><a name='L1'></a><a href='#L1'>1</a>
 <a name='L2'></a><a href='#L2'>2</a>
@@ -155,7 +155,7 @@
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-yes">6x</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
@@ -166,28 +166,7 @@
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-no">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-no">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-no">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">4x</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
@@ -206,10 +185,31 @@
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">1x</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-no">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">1x</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
@@ -231,8 +231,8 @@ class FundingRepository {
    * @param {Object} fundingData - The data to create a funding round
    * @returns {Promise&lt;Object&gt;} The created funding round object
    */
-<span class="fstat-no" title="function not covered" >  as</span>ync create(fundingData) {
-<span class="cstat-no" title="statement not covered" >    return await prisma.fundingRound.create({</span>
+  async create(fundingData) {
+    return await prisma.fundingRound.create({
       data: fundingData,
     });
   }
@@ -242,8 +242,8 @@ class FundingRepository {
    * @param {string} id - The UUID of the funding round
    * @returns {Promise&lt;Object|null&gt;} The funding round object or null if not found
    */
-<span class="fstat-no" title="function not covered" >  as</span>ync findById(id) {
-<span class="cstat-no" title="statement not covered" >    return await prisma.fundingRound.findUnique({</span>
+  async findById(id) {
+    return await prisma.fundingRound.findUnique({
       where: { id },
     });
   }
@@ -261,8 +261,8 @@ class FundingRepository {
    * @param {string} companyId - The UUID of the company
    * @returns {Promise&lt;Array&gt;} Array of funding round objects
    */
-<span class="fstat-no" title="function not covered" >  as</span>ync findByCompanyId(companyId) {
-<span class="cstat-no" title="statement not covered" >    return await prisma.fundingRound.findMany({</span>
+  async findByCompanyId(companyId) {
+    return await prisma.fundingRound.findMany({
       where: { companyId },
     });
   }
@@ -273,8 +273,8 @@ class FundingRepository {
    * @param {Object} updateData - The data to update
    * @returns {Promise&lt;Object&gt;} The updated funding round object
    */
-<span class="fstat-no" title="function not covered" >  as</span>ync update(id, updateData) {
-<span class="cstat-no" title="statement not covered" >    return await prisma.fundingRound.update({</span>
+  async update(id, updateData) {
+    return await prisma.fundingRound.update({
       where: { id },
       data: updateData
     });
@@ -285,8 +285,8 @@ class FundingRepository {
    * @param {string} id - The UUID of the funding round to delete
    * @returns {Promise&lt;Object&gt;} The deleted funding round object
    */
-<span class="fstat-no" title="function not covered" >  as</span>ync delete(id) {
-<span class="cstat-no" title="statement not covered" >    return await prisma.fundingRound.delete({</span>
+  async delete(id) {
+    return await prisma.fundingRound.delete({
       where: { id },
     });
   }
@@ -301,7 +301,7 @@ export default new FundingRepository();
             <div class='footer quiet pad2 space-top1 center small'>
                 Code coverage generated by
                 <a href="https://istanbul.js.org/" target="_blank" rel="noopener noreferrer">istanbul</a>
-                at 2026-10-27T08:04:06.515Z
+                at 2026-11-27T10:00:03.363Z
             </div>
         <script src="../../prettify.js"></script>
         <script>

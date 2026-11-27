@@ -7,6 +7,7 @@ const mock = mockDeep();
 const models = [
   'user',
   'company',
+  'companyFinancialBaseline',
   'employee',
   'department',
   'fundingRound',
@@ -15,6 +16,7 @@ const models = [
   'treasuryInvestment',
   'scenario',
   '$queryRaw',
+  '$transaction',
 ];
 
 for (const model of models) {
@@ -28,5 +30,9 @@ for (const model of models) {
     configurable: true,
   });
 }
+
+mock.$transaction.mockImplementation((fnOrOps) =>
+  typeof fnOrOps === 'function' ? fnOrOps(mock) : Promise.all(fnOrOps)
+);
 
 export const prismaMock = mock;

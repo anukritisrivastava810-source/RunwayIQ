@@ -118,6 +118,7 @@ model Company {
   expenses            Expense[]
   treasuryInvestments TreasuryInvestment[]
   scenarios           Scenario[]
+  financialBaseline   CompanyFinancialBaseline?
 
   @@index([name])
   @@map("companies")
@@ -235,7 +236,7 @@ model FundingRound {
   roundType       FundingRoundType
   amountRaised    Decimal          @db.Decimal(18, 2)
   currency        Currency         @default(USD)
-  equityPercent   Decimal?         @db.Decimal(5, 4)  // e.g., 0.1333 = 13.33%
+  equityPercent   Decimal?         @db.Decimal(5, 2)  // e.g., 10.00 = 10%
   preMoneyVal     Decimal?         @db.Decimal(18, 2)
   postMoneyVal    Decimal?         @db.Decimal(18, 2)
   closedAt        DateTime
@@ -347,4 +348,27 @@ model Scenario {
 
   @@index([companyId])
   @@map("scenarios")
+}
+
+// ─────────────────────────────────────────────
+// MODEL: CompanyFinancialBaseline
+// ─────────────────────────────────────────────
+
+model CompanyFinancialBaseline {
+  id                        String   @id @default(uuid())
+  companyId                 String   @unique
+  currentCash               Decimal  @default(0) @db.Decimal(15, 2)
+  monthlyRevenue            Decimal  @default(0) @db.Decimal(15, 2)
+  monthlyExpenses           Decimal  @default(0) @db.Decimal(15, 2)
+  monthlyPayroll            Decimal  @default(0) @db.Decimal(15, 2)
+  calculatedAvailableCash   Decimal  @default(0) @db.Decimal(15, 2)
+  calculatedMonthlyBurn     Decimal  @default(0) @db.Decimal(15, 2)
+  calculatedRunwayMonths    Decimal? @db.Decimal(5, 2)
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
+
+  // Relations
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@map("company_financial_baselines")
 }

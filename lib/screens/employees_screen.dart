@@ -5,17 +5,21 @@ import '../features/company/data/repositories/company_repository.dart';
 import '../features/company/domain/models/company.dart';
 import '../features/employee/data/repositories/employee_repository.dart';
 import '../features/employee/domain/models/employee.dart';
+import '../features/department/data/repositories/department_repository.dart';
 import '../features/onboarding/presentation/steps/team_setup_step.dart';
+import '../core/auth/token_storage.dart';
 import '../core/network/api_exceptions.dart';
 
 class EmployeesScreen extends StatefulWidget {
   final CompanyRepository? companyRepository;
   final EmployeeRepository? employeeRepository;
+  final DepartmentRepository? departmentRepository;
 
   const EmployeesScreen({
     super.key,
     this.companyRepository,
     this.employeeRepository,
+    this.departmentRepository,
   });
 
   @override
@@ -33,6 +37,8 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
       widget.companyRepository ?? CompanyRepository();
   EmployeeRepository get _employeeRepository =>
       widget.employeeRepository ?? EmployeeRepository();
+  DepartmentRepository get _departmentRepository =>
+      widget.departmentRepository ?? DepartmentRepository();
 
   @override
   void initState() {
@@ -61,12 +67,20 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
     });
 
     try {
+      final savedCompanyId = await TokenStorage.getCompanyId();
       final companies = await _companyRepository.getCompanies();
       if (companies.isEmpty) {
         _activeCompany = null;
         _employees = [];
       } else {
-        _activeCompany = companies.first;
+        if (savedCompanyId != null && savedCompanyId.isNotEmpty) {
+          _activeCompany = companies.firstWhere(
+            (c) => c.id == savedCompanyId,
+            orElse: () => companies.first,
+          );
+        } else {
+          _activeCompany = companies.first;
+        }
         final companyId = _activeCompany!.id;
         if (companyId != null && companyId.isNotEmpty) {
           _employees = await _employeeRepository.getEmployeesByCompany(companyId);
@@ -115,6 +129,7 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
           companyCurrency: _activeCompany!.currency,
           companyRepository: _companyRepository,
           employeeRepository: _employeeRepository,
+          departmentRepository: _departmentRepository,
         ),
       ),
     );
@@ -134,6 +149,7 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
           employee: employee,
           companyRepository: _companyRepository,
           employeeRepository: _employeeRepository,
+          departmentRepository: _departmentRepository,
         ),
       ),
     );

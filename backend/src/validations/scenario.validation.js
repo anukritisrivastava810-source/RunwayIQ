@@ -26,16 +26,31 @@ export const simulateScenarioSchema = z.object({
 
 export const createScenarioSchema = z.object({
   companyId: z.string().refine(isValidUUID, { message: 'Invalid company ID format' }).optional(),
-  name: z.string().min(1, 'Name is required'),
-  description: z.string().optional(),
+  name: z.string().trim().min(1, 'Name is required'),
+  description: z.string().nullable().optional(),
   baseCash: z.union([z.number(), z.string()]).optional(),
   baseMonthlyBurn: z.union([z.number(), z.string()]).optional(),
   baseMonthlyRevenue: z.union([z.number(), z.string()]).optional(),
-  baseRunwayMonths: z.union([z.number(), z.string()]).optional(),
+  baseRunwayMonths: z.union([z.number(), z.string()]).nullable().optional(),
   additionalBurn: z.union([z.number(), z.string()]).optional(),
   additionalRevenue: z.union([z.number(), z.string()]).optional(),
   additionalCash: z.union([z.number(), z.string()]).optional(),
-  simulatedRunway: z.union([z.number(), z.string()]).optional(),
+  simulatedRunway: z.union([z.number(), z.string()]).nullable().optional(),
+  currency: z.enum(['USD', 'INR', 'EUR', 'GBP', 'SGD', 'AED']).optional(),
+  isActive: z.boolean().optional(),
+});
+
+export const updateScenarioSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required').optional(),
+  description: z.string().nullable().optional(),
+  baseCash: z.union([z.number(), z.string()]).optional(),
+  baseMonthlyBurn: z.union([z.number(), z.string()]).optional(),
+  baseMonthlyRevenue: z.union([z.number(), z.string()]).optional(),
+  baseRunwayMonths: z.union([z.number(), z.string()]).nullable().optional(),
+  additionalBurn: z.union([z.number(), z.string()]).optional(),
+  additionalRevenue: z.union([z.number(), z.string()]).optional(),
+  additionalCash: z.union([z.number(), z.string()]).optional(),
+  simulatedRunway: z.union([z.number(), z.string()]).nullable().optional(),
   currency: z.enum(['USD', 'INR', 'EUR', 'GBP', 'SGD', 'AED']).optional(),
   isActive: z.boolean().optional(),
 });

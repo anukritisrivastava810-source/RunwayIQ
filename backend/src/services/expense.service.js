@@ -17,7 +17,9 @@ export class ExpenseService {
   }
 
   async updateExpense(id, data) {
-    return await repository.update(id, data);
+    const updateData = { ...data };
+    delete updateData.id;
+    return await repository.update(id, updateData);
   }
 
   async deleteExpense(id) {

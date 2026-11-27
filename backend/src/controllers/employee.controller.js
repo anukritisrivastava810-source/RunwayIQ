@@ -16,7 +16,9 @@ class EmployeeController {
     let message = error.message || 'Internal Server Error';
     let statusCode = 500;
     
-    if (error.code === 'P2002') {
+    if (message.includes('Forbidden') || message.includes('access')) {
+      statusCode = 403;
+    } else if (error.code === 'P2002') {
       statusCode = 400;
       message = 'Employee with this unique field already exists';
     } else if (error.code === 'P2025') {
@@ -41,6 +43,12 @@ class EmployeeController {
    */
   createEmployee = async (req, res) => {
     try {
+      if (req.user?.companyId && req.body?.companyId && req.user.companyId !== req.body.companyId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: You do not have access to this company'
+        });
+      }
       const employee = await employeeService.createEmployee(req.body);
       return res.status(201).json(employee);
     } catch (error) {
@@ -57,6 +65,12 @@ class EmployeeController {
     try {
       const { id } = req.params;
       const employee = await employeeService.getEmployeeById(id);
+      if (req.user?.companyId && employee.companyId !== req.user.companyId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: You do not have access to this employee'
+        });
+      }
       return res.status(200).json(employee);
     } catch (error) {
       return this._handleError(res, error);
@@ -72,6 +86,12 @@ class EmployeeController {
     try {
       const { skip, take, companyId } = req.query;
       if (companyId) {
+        if (req.user?.companyId && req.user.companyId !== companyId) {
+          return res.status(403).json({
+            success: false,
+            message: 'Forbidden: You do not have access to this company'
+          });
+        }
         const employees = await employeeService.getEmployeesByCompany(companyId);
         return res.status(200).json(employees);
       }
@@ -93,6 +113,12 @@ class EmployeeController {
   getEmployeesByCompanyId = async (req, res) => {
     try {
       const { companyId } = req.params;
+      if (req.user?.companyId && req.user.companyId !== companyId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: You do not have access to this company'
+        });
+      }
       const employees = await employeeService.getEmployeesByCompany(companyId);
       return res.status(200).json(employees);
     } catch (error) {
@@ -108,6 +134,15 @@ class EmployeeController {
   updateEmployee = async (req, res) => {
     try {
       const { id } = req.params;
+      if (req.user?.companyId) {
+        const existing = await employeeService.getEmployeeById(id);
+        if (existing && existing.companyId !== req.user.companyId) {
+          return res.status(403).json({
+            success: false,
+            message: 'Forbidden: You do not have access to this employee'
+          });
+        }
+      }
       const updatedEmployee = await employeeService.updateEmployee(id, req.body);
       return res.status(200).json(updatedEmployee);
     } catch (error) {
@@ -123,6 +158,15 @@ class EmployeeController {
   deleteEmployee = async (req, res) => {
     try {
       const { id } = req.params;
+      if (req.user?.companyId) {
+        const existing = await employeeService.getEmployeeById(id);
+        if (existing && existing.companyId !== req.user.companyId) {
+          return res.status(403).json({
+            success: false,
+            message: 'Forbidden: You do not have access to this employee'
+          });
+        }
+      }
       const result = await employeeService.deleteEmployee(id);
       return res.status(200).json(result);
     } catch (error) {

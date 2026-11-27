@@ -9,6 +9,8 @@ import investorRoutes from './investor.routes.js';
 import fundingRoutes from './funding.routes.js';
 import treasuryRoutes from './treasury.routes.js';
 import scenarioRoutes from './scenario.routes.js';
+import aiRoutes from './ai.routes.js';
+import { authenticateUser } from '../middleware/auth.middleware.js';
 
 const router = Router();
 
@@ -24,5 +26,6 @@ router.use('/investors', investorRoutes);
 router.use('/funding', fundingRoutes);
 router.use('/treasury', treasuryRoutes);
 router.use('/scenarios', scenarioRoutes);
+router.use('/ai', authenticateUser, aiRoutes);
 
 export default router;

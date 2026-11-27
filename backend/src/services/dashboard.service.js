@@ -3,29 +3,116 @@ import prisma from '../config/prisma.js';
 
 const analyticsService = new AnalyticsService();
 
+const TREASURY_DASHBOARD_TIMEOUT_MS = 2500;
+
 export class DashboardService {
+  async _getTreasurySummaryNonBlocking(companyId) {
+    let timerId;
+    try {
+      const treasury = await import('./treasury.service.js').then(m => new m.TreasuryService());
+      const timeoutPromise = new Promise((_, reject) => {
+        timerId = setTimeout(
+          () => reject(new Error('Treasury valuation timed out')),
+          TREASURY_DASHBOARD_TIMEOUT_MS,
+        );
+      });
+      return await Promise.race([
+        treasury.getPortfolioSummary(companyId, { fxTimeoutMs: 2000 }),
+        timeoutPromise,
+      ]);
+    } catch (_) {
+      // Fall back immediately to stored/cached DB asset values if market/FX API is slow or unavailable
+      try {
+        const assets = (await prisma.treasuryInvestment.findMany({ where: { companyId } })) || [];
+        const totalInvested = assets.reduce((sum, a) => sum + Number(a.totalInvested || 0), 0);
+        const portfolioValue = assets.reduce(
+          (sum, a) => sum + Number(a.currentValue ?? a.totalInvested ?? 0),
+          0,
+        );
+        return {
+          portfolioValue: Math.round(portfolioValue * 100) / 100,
+          totalInvested: Math.round(totalInvested * 100) / 100,
+        };
+      } catch (_) {
+        return { portfolioValue: 0, totalInvested: 0 };
+      }
+    } finally {
+      if (timerId) clearTimeout(timerId);
+    }
+  }
+
   async getDashboard(companyId) {
-    const expenses = await analyticsService.getExpensesData(companyId);
-    const payroll = await analyticsService.getPayrollStats(companyId);
-    const funding = await analyticsService.getFundingStats(companyId);
-    const burnRate = await analyticsService.getMonthlyBurnRate(companyId);
-    const runway = await analyticsService.getRunwayMonths(companyId);
-    const cash = await analyticsService.getCurrentCash(companyId);
+    const [
+      expenses,
+      payroll,
+      funding,
+      baseline,
+      treasurySummary,
+      deptBreakdown,
+      expBreakdown,
+    ] = await Promise.all([
+      analyticsService.getExpensesData(companyId),
+      analyticsService.getPayrollStats(companyId),
+      analyticsService.getFundingStats(companyId),
+      analyticsService.getFinancialBaseline(companyId),
+      this._getTreasurySummaryNonBlocking(companyId),
+      analyticsService.getPayrollByDepartment(companyId).catch(() => []),
+      analyticsService.getExpensesByCategory(companyId).catch(() => []),
+    ]);
+
+    const departmentPayrollBreakdown = Array.isArray(deptBreakdown) ? deptBreakdown : [];
+    const expenseCategoryBreakdown = Array.isArray(expBreakdown) ? expBreakdown : [];
+
+    const baselineCash = Number(baseline?.calculatedAvailableCash ?? baseline?.currentCash ?? 0);
+    const cash = baselineCash + funding.totalFundingRaised - expenses.totalExpenses;
+    const effectiveMonthlyExpenses = expenses.effectiveMonthlyExpenses ?? expenses.currentMonthExpenses;
+    const monthlyRevenue = Number(baseline?.monthlyRevenue || 0);
+    const grossMonthlyBurn = payroll.monthlyPayroll + effectiveMonthlyExpenses;
+    const burnRate = Math.max(0, grossMonthlyBurn - monthlyRevenue);
+    const runway = burnRate > 0 ? (cash <= 0 ? 0 : cash / burnRate) : Infinity;
+
+    const isRunwayFinite = runway !== Infinity && !Number.isNaN(runway) && burnRate > 0 && runway !== null;
+    const computedRunway = isRunwayFinite ? Math.max(0, Number(runway.toFixed(2))) : null;
 
     return {
       currentCash: cash,
+      availableCash: cash,
       totalFundingRaised: funding.totalFundingRaised,
+      totalRaised: funding.totalFundingRaised,
       monthlyPayroll: payroll.monthlyPayroll,
-      monthlyExpenses: expenses.currentMonthExpenses,
+      monthlyExpenses: effectiveMonthlyExpenses,
+      monthlyRevenue,
+      grossMonthlyBurn,
       monthlyBurnRate: burnRate,
-      remainingRunwayMonths: runway,
+      monthlyBurn: burnRate,
+      remainingRunwayMonths: computedRunway,
+      runwayMonths: computedRunway,
       totalEmployees: payroll.employeeCount,
-      departmentCount: 0, // This could be fetched from Dept service
+      departmentCount: departmentPayrollBreakdown.filter(d => d.department !== 'Unassigned').length,
       totalInvestors: 0,  // This could be fetched from Investor service
-      portfolioValue: 0,  // From Treasury
+      portfolioValue: treasurySummary.portfolioValue || 0,
+      treasurySummary,
       totalEquityDiluted: funding.totalEquityDiluted,
       averageMonthlyExpense: expenses.averageExpense,
-      cashRemainingAfterPayroll: cash - payroll.monthlyPayroll
+      cashRemainingAfterPayroll: cash - payroll.monthlyPayroll,
+      departmentPayrollBreakdown,
+      expenseCategoryBreakdown,
+      ...(baseline
+        ? {
+            financialBaseline: {
+              currentCash: Number(baseline.currentCash ?? 0),
+              monthlyRevenue,
+              monthlyExpenses: Number(baseline.monthlyExpenses ?? 0),
+              monthlyPayroll: Number(baseline.monthlyPayroll ?? 0),
+              calculatedAvailableCash: Number(baseline.calculatedAvailableCash ?? 0),
+              calculatedMonthlyBurn: Number(baseline.calculatedMonthlyBurn ?? 0),
+              calculatedRunwayMonths:
+                baseline.calculatedRunwayMonths !== null && baseline.calculatedRunwayMonths !== undefined
+                  ? Number(baseline.calculatedRunwayMonths)
+                  : null,
+            },
+          }
+        : {}),
     };
   }
 

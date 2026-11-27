@@ -2,6 +2,7 @@ import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_exceptions.dart';
 import '../../domain/models/treasury_investment.dart';
 import '../../domain/models/market_quote.dart';
+import '../../domain/models/treasury_portfolio_summary.dart';
 import '../../domain/repositories/treasury_repository_interface.dart';
 
 class TreasuryRepository implements ITreasuryRepository {
@@ -59,6 +60,23 @@ class TreasuryRepository implements ITreasuryRepository {
       return list
           .map((item) => TreasuryInvestment.fromJson(item as Map<String, dynamic>))
           .toList();
+    } on ApiException {
+      rethrow;
+    } catch (e) {
+      throw UnknownException(e.toString());
+    }
+  }
+
+  @override
+  Future<TreasuryPortfolioSummary> getPortfolioSummary(String companyId, {bool? forceRefresh}) async {
+    try {
+      final queryParams = forceRefresh == true ? {'forceRefresh': 'true'} : null;
+      final response = await _apiClient.get(
+        '/treasury/company/$companyId/summary',
+        queryParameters: queryParams,
+      );
+      final map = _extractMap(response);
+      return TreasuryPortfolioSummary.fromJson(map);
     } on ApiException {
       rethrow;
     } catch (e) {

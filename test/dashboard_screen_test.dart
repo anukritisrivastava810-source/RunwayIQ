@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:runway_iq/core/network/api_client.dart';
+import 'package:runway_iq/core/network/api_config.dart';
+import 'package:runway_iq/core/network/dio_client.dart';
 import 'package:runway_iq/features/company/data/repositories/company_repository.dart';
+import 'package:runway_iq/features/department/data/repositories/department_repository.dart';
 import 'package:runway_iq/features/employee/data/repositories/employee_repository.dart';
 import 'package:runway_iq/features/expense/data/repositories/expense_repository.dart';
 import 'package:runway_iq/features/funding/data/repositories/funding_round_repository.dart';
@@ -10,7 +14,12 @@ import 'package:runway_iq/features/treasury/data/repositories/treasury_repositor
 import 'package:runway_iq/features/dashboard/data/repositories/dashboard_repository.dart';
 import 'package:runway_iq/core/network/api_exceptions.dart';
 import 'package:runway_iq/screens/dashboard_screen.dart';
+import 'package:runway_iq/screens/funding_screen.dart';
+import 'package:runway_iq/screens/employees_screen.dart';
+import 'package:runway_iq/screens/expenses_screen.dart';
+import 'package:runway_iq/screens/treasury_screen.dart';
 import 'package:runway_iq/screens/main_layout.dart';
+import 'package:runway_iq/widgets/dashboard_skeleton.dart';
 import 'package:runway_iq/theme/app_theme.dart';
 
 class MockTestApiClient extends ApiClient {
@@ -39,6 +48,7 @@ void main() {
   late DashboardRepository dashboardRepo;
 
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     mockApiClient = MockTestApiClient();
     companyRepo = CompanyRepository(apiClient: mockApiClient);
     fundingRepo = FundingRoundRepository(apiClient: mockApiClient);
@@ -48,7 +58,8 @@ void main() {
     dashboardRepo = DashboardRepository(apiClient: mockApiClient);
   });
 
-  testWidgets('Dashboard renders live company metrics and zero-burn empty state',
+  testWidgets(
+      'Dashboard renders live company metrics and zero-burn state (3.0M cash, 0 burn, null runway)',
       (WidgetTester tester) async {
     mockApiClient.responses['/company'] = [
       {
@@ -59,20 +70,18 @@ void main() {
       }
     ];
 
-    mockApiClient.responses['/funding/company/co-1'] = [
-      {
-        'id': 'f-1',
-        'companyId': 'co-1',
-        'roundType': 'SEED',
-        'amountRaised': 3000000.0,
-        'currency': 'USD',
-        'closedAt': '2026-06-15T10:00:00.000Z',
+    mockApiClient.responses['/dashboard'] = {
+      'statusCode': 200,
+      'data': {
+        'availableCash': 3000000.0,
+        'totalRaised': 3000000.0,
+        'monthlyPayroll': 0.0,
+        'monthlyExpenses': 0.0,
+        'monthlyBurn': 0.0,
+        'runwayMonths': null,
+        'totalEmployees': 0,
       }
-    ];
-
-    mockApiClient.responses['/expenses/company/co-1'] = [];
-    mockApiClient.responses['/employees/company/co-1'] = [];
-    mockApiClient.responses['/treasury/company/co-1'] = [];
+    };
 
     await tester.pumpWidget(
       MaterialApp(
@@ -92,30 +101,27 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    // Verify company name
+    // Verify company name in insight card
     expect(find.text('Acme AI Insight'), findsOneWidget);
 
-    // Verify metrics
-    // Total Raised: $3.0M
-    expect(find.text('\$3.0M'), findsNWidgets(2)); // Total Raised and Available Cash
+    // Verify metrics: Available Cash and Total Raised: $3.0M
+    expect(find.text('\$3.0M'), findsNWidgets(2));
     expect(find.text('Available Cash'), findsOneWidget);
     expect(find.text('Runway'), findsOneWidget);
     expect(find.text('Monthly Burn'), findsOneWidget);
     expect(find.text('Total Raised'), findsOneWidget);
 
-    // Runway should be empty state '—' with 'No burn data' because burn is 0
+    // Runway should be empty state '—' with 'No runway data' because burn is 0
     expect(find.text('—'), findsOneWidget);
-    expect(find.text('No burn data'), findsOneWidget);
+    expect(find.text('No runway data'), findsOneWidget);
 
     // Monthly burn should be $0
     expect(find.text('\$0'), findsOneWidget);
     expect(find.text('No expenses'), findsOneWidget);
-
-    // Latest round label
-    expect(find.text('Seed · Jun 2026'), findsOneWidget);
   });
 
-  testWidgets('Dashboard calculates burn, runway, and cash accurately with expenses and employees',
+  testWidgets(
+      'Dashboard renders active burn metrics with finite runwayMonths and payroll/expenses',
       (WidgetTester tester) async {
     mockApiClient.responses['/company'] = [
       {
@@ -126,48 +132,18 @@ void main() {
       }
     ];
 
-    // Funding: $2,000,000
-    mockApiClient.responses['/funding/company/co-2'] = [
-      {
-        'id': 'f-2',
-        'companyId': 'co-2',
-        'roundType': 'SERIES_A',
-        'amountRaised': 2000000.0,
-        'currency': 'USD',
-        'closedAt': '2026-01-10T10:00:00.000Z',
+    mockApiClient.responses['/dashboard'] = {
+      'statusCode': 200,
+      'data': {
+        'availableCash': 1980000.0,
+        'totalRaised': 2000000.0,
+        'monthlyPayroll': 10000.0,
+        'monthlyExpenses': 20000.0,
+        'monthlyBurn': 30000.0,
+        'runwayMonths': 66,
+        'totalEmployees': 1,
       }
-    ];
-
-    // Expenses: $20,000 monthly
-    mockApiClient.responses['/expenses/company/co-2'] = [
-      {
-        'id': 'e-1',
-        'companyId': 'co-2',
-        'title': 'GCP Hosting',
-        'amount': 20000.0,
-        'category': 'CLOUD',
-        'recurrence': 'MONTHLY',
-        'expenseDate': '2026-02-01T00:00:00.000Z',
-      }
-    ];
-
-    // Employees: $120,000 annual = $10,000 monthly payroll
-    mockApiClient.responses['/employees/company/co-2'] = [
-      {
-        'id': 'emp-1',
-        'companyId': 'co-2',
-        'departmentId': 'd-1',
-        'firstName': 'John',
-        'lastName': 'Doe',
-        'email': 'john@beta.com',
-        'role': 'Engineer',
-        'annualSalary': 120000.0,
-        'currency': 'USD',
-        'status': 'ACTIVE',
-        'joinedAt': '2025-01-01T00:00:00.000Z',
-      }
-    ];
-    mockApiClient.responses['/treasury/company/co-2'] = [];
+    };
 
     await tester.pumpWidget(
       MaterialApp(
@@ -187,21 +163,19 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    // Cash = 2,000,000 - 20,000 = 1,980,000 -> $2.0M
-    expect(find.text('\$2.0M'), findsNWidgets(2)); // Cash & Total Raised
+    // Cash and Total Raised
+    expect(find.text('\$2.0M'), findsNWidgets(2));
 
-    // Monthly Burn = 20,000 (cloud) + 10,000 (payroll) = 30,000 -> $30.0k
+    // Monthly Burn = 30k
     expect(find.text('\$30.0k'), findsOneWidget);
 
-    // Runway = 1,980,000 / 30,000 = 66 months
+    // Runway = 66 months
     expect(find.text('66 mo'), findsOneWidget);
-
-    // Recent activity should display real entries
-    expect(find.text('GCP Hosting'), findsOneWidget);
-    expect(find.text('Series A Round'), findsOneWidget);
+    expect(find.text('Based on burn'), findsOneWidget);
   });
 
-  testWidgets('Dashboard reactively updates payroll burn, runway, and team count when employee data changes',
+  testWidgets(
+      'Dashboard reactively updates metrics when notifyDataChanged is triggered',
       (WidgetTester tester) async {
     mockApiClient.responses['/company'] = [
       {
@@ -212,37 +186,18 @@ void main() {
       }
     ];
 
-    // Funding: $1,200,000
-    mockApiClient.responses['/funding/company/co-sync'] = [
-      {
-        'id': 'f-sync',
-        'companyId': 'co-sync',
-        'roundType': 'SEED',
-        'amountRaised': 1200000.0,
-        'currency': 'USD',
-        'closedAt': '2026-01-01T00:00:00.000Z',
+    mockApiClient.responses['/dashboard'] = {
+      'statusCode': 200,
+      'data': {
+        'availableCash': 1200000.0,
+        'totalRaised': 1200000.0,
+        'monthlyPayroll': 10000.0,
+        'monthlyExpenses': 0.0,
+        'monthlyBurn': 10000.0,
+        'runwayMonths': 120,
+        'totalEmployees': 1,
       }
-    ];
-
-    mockApiClient.responses['/expenses/company/co-sync'] = [];
-    mockApiClient.responses['/treasury/company/co-sync'] = [];
-
-    // Initial 1 employee: $120,000 annual = $10,000/mo
-    mockApiClient.responses['/employees/company/co-sync'] = [
-      {
-        'id': 'emp-1',
-        'companyId': 'co-sync',
-        'departmentId': 'd-1',
-        'firstName': 'Dev',
-        'lastName': 'One',
-        'email': 'dev1@gamma.com',
-        'role': 'Engineer',
-        'annualSalary': 120000.0,
-        'currency': 'USD',
-        'status': 'ACTIVE',
-        'joinedAt': '2026-01-01T00:00:00.000Z',
-      }
-    ];
+    };
 
     await tester.pumpWidget(
       MaterialApp(
@@ -262,102 +217,92 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    // 1 employee: burn = $10.0k, runway = 1,200,000 / 10,000 = 120 mo
+    // 1 employee: burn = $10.0k, runway = 120 mo
     expect(find.text('\$10.0k'), findsOneWidget);
     expect(find.text('120 mo'), findsOneWidget);
     expect(find.textContaining('with a team of 1'), findsOneWidget);
 
-    // Simulate adding second employee: $240,000 annual = $20,000/mo
-    mockApiClient.responses['/employees/company/co-sync'] = [
-      {
-        'id': 'emp-1',
-        'companyId': 'co-sync',
-        'departmentId': 'd-1',
-        'firstName': 'Dev',
-        'lastName': 'One',
-        'email': 'dev1@gamma.com',
-        'role': 'Engineer',
-        'annualSalary': 120000.0,
-        'currency': 'USD',
-        'status': 'ACTIVE',
-        'joinedAt': '2026-01-01T00:00:00.000Z',
-      },
-      {
-        'id': 'emp-2',
-        'companyId': 'co-sync',
-        'departmentId': 'd-1',
-        'firstName': 'Staff',
-        'lastName': 'Lead',
-        'email': 'staff@gamma.com',
-        'role': 'Staff Engineer',
-        'annualSalary': 240000.0,
-        'currency': 'USD',
-        'status': 'ACTIVE',
-        'joinedAt': '2026-02-01T00:00:00.000Z',
+    // Simulate new employee added -> update backend dashboard metrics
+    mockApiClient.responses['/dashboard'] = {
+      'statusCode': 200,
+      'data': {
+        'availableCash': 1200000.0,
+        'totalRaised': 1200000.0,
+        'monthlyPayroll': 30000.0,
+        'monthlyExpenses': 0.0,
+        'monthlyBurn': 30000.0,
+        'runwayMonths': 40,
+        'totalEmployees': 2,
       }
-    ];
+    };
 
     // Trigger reactive notification
     DashboardScreen.notifyDataChanged();
     await tester.pumpAndSettle();
 
-    // 2 employees: total payroll = 10,000 + 20,000 = $30.0k
-    // runway = 1,200,000 / 30,000 = 40 mo
+    // Updated metrics reflected immediately
     expect(find.text('\$30.0k'), findsOneWidget);
     expect(find.text('40 mo'), findsOneWidget);
     expect(find.textContaining('with a team of 2'), findsOneWidget);
-
-    // Simulate marking second employee INACTIVE (resigned/departed)
-    mockApiClient.responses['/employees/company/co-sync'] = [
-      {
-        'id': 'emp-1',
-        'companyId': 'co-sync',
-        'departmentId': 'd-1',
-        'firstName': 'Dev',
-        'lastName': 'One',
-        'email': 'dev1@gamma.com',
-        'role': 'Engineer',
-        'annualSalary': 120000.0,
-        'currency': 'USD',
-        'status': 'ACTIVE',
-        'joinedAt': '2026-01-01T00:00:00.000Z',
-      },
-      {
-        'id': 'emp-2',
-        'companyId': 'co-sync',
-        'departmentId': 'd-1',
-        'firstName': 'Staff',
-        'lastName': 'Lead',
-        'email': 'staff@gamma.com',
-        'role': 'Staff Engineer',
-        'annualSalary': 240000.0,
-        'currency': 'USD',
-        'status': 'INACTIVE',
-        'joinedAt': '2026-02-01T00:00:00.000Z',
-      }
-    ];
-
-    DashboardScreen.notifyDataChanged();
-    await tester.pumpAndSettle();
-
-    // Only active employee counted: burn = $10.0k, runway = 120 mo, team of 1
-    expect(find.text('\$10.0k'), findsOneWidget);
-    expect(find.text('120 mo'), findsOneWidget);
-    expect(find.textContaining('with a team of 1'), findsOneWidget);
   });
 
-  testWidgets('MainLayout navigates across all tabs with unique Hero tags and no collisions',
+  testWidgets(
+      'MainLayout navigates across all tabs with unique Hero tags and no collisions',
       (WidgetTester tester) async {
+    mockApiClient.responses['/company'] = [
+      {
+        'id': 'co-main',
+        'name': 'Main Corp',
+        'stage': 'SEED',
+        'currency': 'USD',
+      }
+    ];
+    mockApiClient.responses['/dashboard'] = {
+      'statusCode': 200,
+      'data': {
+        'availableCash': 100000.0,
+        'totalRaised': 100000.0,
+        'monthlyPayroll': 0.0,
+        'monthlyExpenses': 0.0,
+        'monthlyBurn': 0.0,
+        'runwayMonths': null,
+      }
+    };
+    mockApiClient.responses['/funding/company/co-main'] = [];
+    mockApiClient.responses['/employees/company/co-main'] = [];
+    mockApiClient.responses['/expenses/company/co-main'] = [];
+    mockApiClient.responses['/treasury/company/co-main'] = [];
+
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.lightTheme,
-        home: const MainLayout(),
+        home: MainLayout(
+          screens: [
+            DashboardScreen(
+              companyRepository: companyRepo,
+              dashboardRepository: dashboardRepo,
+            ),
+            FundingScreen(
+              companyRepository: companyRepo,
+              fundingRoundRepository: fundingRepo,
+            ),
+            EmployeesScreen(
+              companyRepository: companyRepo,
+              employeeRepository: employeeRepo,
+              departmentRepository:
+                  DepartmentRepository(apiClient: mockApiClient),
+            ),
+            const ExpensesScreen(),
+            TreasuryScreen(
+              companyRepository: companyRepo,
+              treasuryRepository: treasuryRepo,
+            ),
+          ],
+        ),
       ),
     );
 
-    await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
-
     expect(find.text('Dashboard'), findsWidgets);
 
     // Navigate to Funding tab
@@ -389,7 +334,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Dashboard renders loading spinner while fetching initial data',
+  testWidgets('Dashboard renders skeleton loaders while fetching initial data',
       (WidgetTester tester) async {
     mockApiClient.responses['/company'] = [
       {
@@ -399,6 +344,14 @@ void main() {
         'currency': 'USD',
       }
     ];
+    mockApiClient.responses['/dashboard'] = {
+      'statusCode': 200,
+      'data': {
+        'availableCash': 1000.0,
+        'totalRaised': 1000.0,
+        'monthlyBurn': 0.0,
+      }
+    };
 
     await tester.pumpWidget(
       MaterialApp(
@@ -406,22 +359,70 @@ void main() {
         home: Scaffold(
           body: DashboardScreen(
             companyRepository: companyRepo,
-            fundingRoundRepository: fundingRepo,
-            expenseRepository: expenseRepo,
-            employeeRepository: employeeRepo,
-            treasuryRepository: treasuryRepo,
             dashboardRepository: dashboardRepo,
           ),
         ),
       ),
     );
 
-    // Initial frame shows loading indicator
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    // Initial frame shows animated skeleton placeholders instead of raw spinner
+    expect(find.byType(DashboardSkeleton), findsOneWidget);
+    expect(find.byKey(const ValueKey('dashboard_skeleton')), findsOneWidget);
 
     await tester.pumpAndSettle();
-    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byType(DashboardSkeleton), findsNothing);
     expect(find.text('Loading Corp Insight'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Dashboard renders zero-data onboarding guidance for \$0 funding, \$0 expenses, and \$0 payroll',
+      (WidgetTester tester) async {
+    mockApiClient.responses['/company'] = [
+      {
+        'id': 'co-zero-all',
+        'name': 'Fresh Startup',
+        'stage': 'PRE_SEED',
+        'currency': 'USD',
+      }
+    ];
+    mockApiClient.responses['/dashboard'] = {
+      'statusCode': 200,
+      'data': {
+        'availableCash': 0.0,
+        'totalRaised': 0.0,
+        'monthlyPayroll': 0.0,
+        'monthlyExpenses': 0.0,
+        'monthlyBurn': 0.0,
+        'runwayMonths': null,
+        'totalEmployees': 0,
+      }
+    };
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: Scaffold(
+          body: DashboardScreen(
+            companyRepository: companyRepo,
+            dashboardRepository: dashboardRepo,
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+          'Your workspace is ready. Add funding rounds, expenses, or team members to see live burn and runway analytics.'),
+      findsOneWidget,
+    );
+    expect(find.text('\$0'), findsNWidgets(3)); // Cash, Burn, Raised
+    expect(find.text('—'), findsOneWidget);
+    expect(find.text('No runway data'), findsOneWidget);
+    expect(find.text('No historical burn data recorded'), findsOneWidget);
+    expect(find.text('No active employee payroll recorded'), findsOneWidget);
+    expect(find.text('No expense categories recorded'), findsOneWidget);
   });
 
   testWidgets('Dashboard handles error state and retry button successfully',
@@ -435,10 +436,6 @@ void main() {
         home: Scaffold(
           body: DashboardScreen(
             companyRepository: companyRepo,
-            fundingRoundRepository: fundingRepo,
-            expenseRepository: expenseRepo,
-            employeeRepository: employeeRepo,
-            treasuryRepository: treasuryRepo,
             dashboardRepository: dashboardRepo,
           ),
         ),
@@ -460,6 +457,14 @@ void main() {
         'currency': 'USD',
       }
     ];
+    mockApiClient.responses['/dashboard'] = {
+      'statusCode': 200,
+      'data': {
+        'availableCash': 50000.0,
+        'totalRaised': 50000.0,
+        'monthlyBurn': 0.0,
+      }
+    };
 
     await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();
@@ -477,10 +482,6 @@ void main() {
         home: Scaffold(
           body: DashboardScreen(
             companyRepository: companyRepo,
-            fundingRoundRepository: fundingRepo,
-            expenseRepository: expenseRepo,
-            employeeRepository: employeeRepo,
-            treasuryRepository: treasuryRepo,
             dashboardRepository: dashboardRepo,
           ),
         ),
@@ -495,67 +496,6 @@ void main() {
   });
 
   testWidgets(
-      'Dashboard displays real employee hire in Recent Activity and updates on pull-to-refresh',
-      (WidgetTester tester) async {
-    mockApiClient.responses['/company'] = [
-      {
-        'id': 'co-act',
-        'name': 'Activity Tech',
-        'stage': 'SEED',
-        'currency': 'USD',
-      }
-    ];
-    mockApiClient.responses['/funding/company/co-act'] = [];
-    mockApiClient.responses['/expenses/company/co-act'] = [];
-    mockApiClient.responses['/treasury/company/co-act'] = [];
-    mockApiClient.responses['/employees/company/co-act'] = [
-      {
-        'id': 'emp-hire',
-        'companyId': 'co-act',
-        'departmentId': 'd-act',
-        'firstName': 'Sarah',
-        'lastName': 'Connor',
-        'email': 'sarah@activity.com',
-        'role': 'Lead Architect',
-        'annualSalary': 180000.0,
-        'currency': 'USD',
-        'status': 'ACTIVE',
-        'joinedAt': '2026-03-15T00:00:00.000Z',
-      }
-    ];
-
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.lightTheme,
-        home: Scaffold(
-          body: DashboardScreen(
-            companyRepository: companyRepo,
-            fundingRoundRepository: fundingRepo,
-            expenseRepository: expenseRepo,
-            employeeRepository: employeeRepo,
-            treasuryRepository: treasuryRepo,
-            dashboardRepository: dashboardRepo,
-          ),
-        ),
-      ),
-    );
-
-    await tester.pumpAndSettle();
-
-    // Verify employee in recent activity
-    expect(find.text('Sarah Connor (Lead Architect)'), findsOneWidget);
-    expect(find.text('Mar 15'), findsOneWidget);
-    expect(find.text('-\$15.0k'), findsOneWidget);
-
-    // Trigger pull-to-refresh
-    await tester.fling(
-        find.byType(RefreshIndicator), const Offset(0.0, 300.0), 1000.0);
-    await tester.pumpAndSettle();
-
-    expect(find.text('Sarah Connor (Lead Architect)'), findsOneWidget);
-  });
-
-  testWidgets(
       'Dashboard displays real BurnRateChart with LineChart when historical burn trend data exists',
       (WidgetTester tester) async {
     mockApiClient.responses['/company'] = [
@@ -566,10 +506,15 @@ void main() {
         'currency': 'USD',
       }
     ];
-    mockApiClient.responses['/funding/company/co-trend'] = [];
-    mockApiClient.responses['/expenses/company/co-trend'] = [];
-    mockApiClient.responses['/treasury/company/co-trend'] = [];
-    mockApiClient.responses['/employees/company/co-trend'] = [];
+    mockApiClient.responses['/dashboard'] = {
+      'statusCode': 200,
+      'data': {
+        'availableCash': 100000.0,
+        'totalRaised': 100000.0,
+        'monthlyBurn': 23000.0,
+        'runwayMonths': 4,
+      }
+    };
     mockApiClient.responses['/dashboard/company/co-trend/burn-trend'] = {
       'statusCode': 200,
       'data': {
@@ -598,10 +543,6 @@ void main() {
         home: Scaffold(
           body: DashboardScreen(
             companyRepository: companyRepo,
-            fundingRoundRepository: fundingRepo,
-            expenseRepository: expenseRepo,
-            employeeRepository: employeeRepo,
-            treasuryRepository: treasuryRepo,
             dashboardRepository: dashboardRepo,
           ),
         ),
@@ -620,5 +561,176 @@ void main() {
 
     // Verify LineChart is rendered
     expect(find.byType(LineChart), findsOneWidget);
+  });
+
+  testWidgets(
+      'Dashboard renders Department Payroll BarChart and Expense Category PieChart when data exists',
+      (WidgetTester tester) async {
+    mockApiClient.responses['/company'] = [
+      {
+        'id': 'co-bd',
+        'name': 'Breakdown Corp',
+        'stage': 'SERIES_A',
+        'currency': 'USD',
+      }
+    ];
+    mockApiClient.responses['/dashboard'] = {
+      'statusCode': 200,
+      'data': {
+        'availableCash': 500000.0,
+        'totalRaised': 600000.0,
+        'monthlyPayroll': 30000.0,
+        'monthlyExpenses': 10000.0,
+        'monthlyBurn': 40000.0,
+        'runwayMonths': 13,
+        'totalEmployees': 3,
+        'departmentPayrollBreakdown': [
+          {
+            'department': 'Engineering',
+            'employeeCount': 2,
+            'monthlyPayroll': 22500.0,
+            'sharePercent': 75.0,
+          },
+          {
+            'department': 'Unassigned',
+            'employeeCount': 1,
+            'monthlyPayroll': 7500.0,
+            'sharePercent': 25.0,
+          },
+        ],
+        'expenseCategoryBreakdown': [
+          {
+            'category': 'CLOUD',
+            'expenseCount': 1,
+            'monthlyTotal': 6000.0,
+            'sharePercent': 60.0,
+          },
+          {
+            'category': 'OFFICE',
+            'expenseCount': 1,
+            'monthlyTotal': 4000.0,
+            'sharePercent': 40.0,
+          },
+        ],
+      }
+    };
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: Scaffold(
+          body: DashboardScreen(
+            companyRepository: companyRepo,
+            dashboardRepository: dashboardRepo,
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    expect(find.text('Department Payroll Breakdown'), findsOneWidget);
+    expect(find.text('Expense Category Breakdown'), findsOneWidget);
+    expect(find.byType(BarChart), findsOneWidget);
+    expect(find.byType(PieChart), findsOneWidget);
+    expect(find.text('Engineering (2)'), findsOneWidget);
+    expect(find.text('Unassigned (1)'), findsOneWidget);
+    expect(find.text('Cloud'), findsOneWidget);
+    expect(find.text('Office'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Dashboard displays clear empty states for payroll and expense breakdowns when empty',
+      (WidgetTester tester) async {
+    mockApiClient.responses['/company'] = [
+      {
+        'id': 'co-empty-bd',
+        'name': 'Empty Breakdown Co',
+        'stage': 'SEED',
+        'currency': 'USD',
+      }
+    ];
+    mockApiClient.responses['/dashboard'] = {
+      'statusCode': 200,
+      'data': {
+        'availableCash': 100000.0,
+        'totalRaised': 100000.0,
+        'monthlyBurn': 0.0,
+        'runwayMonths': null,
+      }
+    };
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: Scaffold(
+          body: DashboardScreen(
+            companyRepository: companyRepo,
+            dashboardRepository: dashboardRepo,
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    expect(find.text('No active employee payroll recorded'), findsOneWidget);
+    expect(find.text('No expense categories recorded'), findsOneWidget);
+    expect(find.byType(BarChart), findsNothing);
+    expect(find.byType(PieChart), findsNothing);
+  });
+
+  testWidgets('DioClient uses 30s timeouts and Dashboard Retry recovers cleanly from TimeoutException',
+      (WidgetTester tester) async {
+    expect(ApiConfig.connectionTimeout, const Duration(seconds: 30));
+    expect(ApiConfig.receiveTimeout, const Duration(seconds: 30));
+    final dio = DioClient().dio;
+    expect(dio.options.connectTimeout, const Duration(seconds: 30));
+    expect(dio.options.receiveTimeout, const Duration(seconds: 30));
+
+    mockApiClient.responses['/company'] = [
+      {
+        'id': 'co-timeout',
+        'name': 'Timeout Corp',
+        'stage': 'SEED',
+        'currency': 'USD',
+      }
+    ];
+    mockApiClient.errors['/dashboard'] = TimeoutException();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: Scaffold(
+          body: DashboardScreen(
+            companyRepository: companyRepo,
+            dashboardRepository: dashboardRepo,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Failed to load dashboard'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+
+    // Clear timeout error and tap Retry
+    mockApiClient.errors.remove('/dashboard');
+    mockApiClient.responses['/dashboard'] = {
+      'statusCode': 200,
+      'data': {
+        'availableCash': 25000.0,
+        'totalRaised': 0.0,
+        'monthlyBurn': 5000.0,
+        'runwayMonths': 5,
+      }
+    };
+
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Failed to load dashboard'), findsNothing);
+    expect(find.text('Timeout Corp Insight'), findsOneWidget);
+    expect(find.text('\$25.0k'), findsOneWidget);
   });
 }

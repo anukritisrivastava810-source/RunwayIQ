@@ -53,6 +53,94 @@ describe('Dashboard Service', () => {
     });
   });
 
+  describe('getDashboard', () => {
+    it('returns summary metrics and finite runwayMonths when active burn exists', async () => {
+      // 1. getExpensesData: total, currentMonth, prevMonth, stats
+      prisma.expense.aggregate
+        .mockResolvedValueOnce({ _sum: { amount: 50000 } })
+        .mockResolvedValueOnce({ _sum: { amount: 5000 } })
+        .mockResolvedValueOnce({ _sum: { amount: 4000 } })
+        .mockResolvedValueOnce({ _avg: { amount: 2500 }, _max: { amount: 5000 }, _min: { amount: 500 } });
+
+      // 2. getPayrollStats
+      prisma.employee.aggregate.mockResolvedValueOnce({
+        _sum: { annualSalary: 120000 }, // 10,000 monthly
+        _max: { annualSalary: 120000 },
+        _min: { annualSalary: 120000 },
+        _avg: { annualSalary: 120000 },
+        _count: { id: 1 }
+      });
+
+      // 3. getFundingStats: aggregate, findFirst
+      prisma.fundingRound.aggregate.mockResolvedValueOnce({
+        _sum: { amountRaised: 200000, equityPercent: 15.0 },
+        _avg: { amountRaised: 200000 },
+        _max: { amountRaised: 200000 }
+      });
+      prisma.fundingRound.findFirst.mockResolvedValueOnce({
+        postMoneyVal: 1500000,
+        amountRaised: 200000
+      });
+
+      // 4. treasury summary: prisma.treasuryInvestment.findMany
+      prisma.treasuryInvestment.findMany.mockResolvedValueOnce([]);
+
+      const data = await dashboardService.getDashboard('company-123');
+
+      expect(data.totalRaised).toBe(200000);
+      expect(data.availableCash).toBe(150000); // 200000 - 50000
+      expect(data.monthlyPayroll).toBe(10000);
+      expect(data.monthlyExpenses).toBe(5000);
+      expect(data.monthlyBurn).toBe(15000);
+      expect(data.runwayMonths).toBe(10); // 150000 / 15000
+      expect(data.remainingRunwayMonths).toBe(10);
+      expect(data.totalEmployees).toBe(1);
+    });
+
+    it('returns runwayMonths: null when monthlyBurn is zero ($3.0M cash, $0 burn)', async () => {
+      // 1. getExpensesData (empty)
+      prisma.expense.aggregate
+        .mockResolvedValueOnce({ _sum: { amount: 0 } })
+        .mockResolvedValueOnce({ _sum: { amount: 0 } })
+        .mockResolvedValueOnce({ _sum: { amount: 0 } })
+        .mockResolvedValueOnce({ _avg: { amount: 0 }, _max: { amount: 0 }, _min: { amount: 0 } });
+
+      // 2. getPayrollStats (0 employees)
+      prisma.employee.aggregate.mockResolvedValueOnce({
+        _sum: { annualSalary: 0 },
+        _max: { annualSalary: 0 },
+        _min: { annualSalary: 0 },
+        _avg: { annualSalary: 0 },
+        _count: { id: 0 }
+      });
+
+      // 3. getFundingStats: $3.0M raised
+      prisma.fundingRound.aggregate.mockResolvedValueOnce({
+        _sum: { amountRaised: 3000000, equityPercent: 10.0 },
+        _avg: { amountRaised: 3000000 },
+        _max: { amountRaised: 3000000 }
+      });
+      prisma.fundingRound.findFirst.mockResolvedValueOnce({
+        postMoneyVal: 30000000,
+        amountRaised: 3000000
+      });
+
+      // 4. treasury: findMany
+      prisma.treasuryInvestment.findMany.mockResolvedValueOnce([]);
+
+      const data = await dashboardService.getDashboard('company-zero-burn');
+
+      expect(data.totalRaised).toBe(3000000);
+      expect(data.availableCash).toBe(3000000);
+      expect(data.monthlyPayroll).toBe(0);
+      expect(data.monthlyExpenses).toBe(0);
+      expect(data.monthlyBurn).toBe(0);
+      expect(data.runwayMonths).toBeNull();
+      expect(data.remainingRunwayMonths).toBeNull();
+      expect(data.totalEmployees).toBe(0);
+    });
+  });
+
   // ============================================================
   // getBurnTrend
   // ============================================================
@@ -188,6 +276,108 @@ describe('Dashboard Service', () => {
       const result = await dashboardService.getBurnTrend(companyId, 1);
 
       expect(result.data[0].payrollBurn).toBe(0);
+    });
+  });
+
+  describe('getDashboard breakdowns (Phase 3 P2)', () => {
+    it('includes departmentPayrollBreakdown and expenseCategoryBreakdown in dashboard payload', async () => {
+      prisma.expense.aggregate
+        .mockResolvedValueOnce({ _sum: { amount: 5000 } })
+        .mockResolvedValueOnce({ _sum: { amount: 5000 } })
+        .mockResolvedValueOnce({ _sum: { amount: 0 } })
+        .mockResolvedValueOnce({ _avg: { amount: 5000 }, _max: { amount: 5000 }, _min: { amount: 5000 } });
+
+      prisma.employee.aggregate.mockResolvedValueOnce({
+        _sum: { annualSalary: 240000 },
+        _max: { annualSalary: 120000 },
+        _min: { annualSalary: 120000 },
+        _avg: { annualSalary: 120000 },
+        _count: { id: 2 }
+      });
+
+      prisma.fundingRound.aggregate.mockResolvedValueOnce({
+        _sum: { amountRaised: 500000, equityPercent: 10 },
+        _avg: { amountRaised: 500000 },
+        _max: { amountRaised: 500000 }
+      });
+      prisma.fundingRound.findFirst.mockResolvedValueOnce({
+        postMoneyVal: 5000000,
+        amountRaised: 500000
+      });
+
+      prisma.treasuryInvestment.findMany.mockResolvedValueOnce([]);
+
+      prisma.employee.findMany.mockResolvedValueOnce([
+        { annualSalary: '120000', department: { name: 'Engineering' } },
+        { annualSalary: '120000', department: null },
+      ]);
+      prisma.expense.findMany.mockResolvedValueOnce([
+        { category: 'CLOUD', amount: '3000', recurrence: 'MONTHLY' },
+        { category: 'OFFICE', amount: '6000', recurrence: 'QUARTERLY' },
+      ]);
+
+      const data = await dashboardService.getDashboard('company-breakdowns');
+
+      expect(data.departmentPayrollBreakdown).toEqual([
+        { department: 'Engineering', employeeCount: 1, monthlyPayroll: 10000, sharePercent: 50 },
+        { department: 'Unassigned', employeeCount: 1, monthlyPayroll: 10000, sharePercent: 50 },
+      ]);
+      expect(data.expenseCategoryBreakdown).toEqual([
+        { category: 'CLOUD', expenseCount: 1, monthlyTotal: 3000, total: 3000, sharePercent: 60 },
+        { category: 'OFFICE', expenseCount: 1, monthlyTotal: 2000, total: 2000, sharePercent: 40 },
+      ]);
+    });
+
+    it('falls back to stored treasury values quickly if external market/FX lookup stalls', async () => {
+      const originalFetch = global.fetch;
+      global.fetch = () => new Promise(() => {});
+
+      try {
+        prisma.expense.aggregate.mockResolvedValue({
+          _sum: { amount: 0 },
+          _avg: { amount: 0 },
+          _max: { amount: 0 },
+          _min: { amount: 0 },
+        });
+        prisma.employee.aggregate.mockResolvedValue({
+          _sum: { annualSalary: 0 },
+          _max: { annualSalary: 0 },
+          _min: { annualSalary: 0 },
+          _avg: { annualSalary: 0 },
+          _count: { id: 0 },
+        });
+        prisma.fundingRound.aggregate.mockResolvedValue({
+          _sum: { amountRaised: 100000, equityPercent: 0 },
+          _avg: { amountRaised: 100000 },
+          _max: { amountRaised: 100000 },
+        });
+        prisma.fundingRound.findFirst.mockResolvedValue(null);
+        prisma.company.findUnique.mockResolvedValue({ id: 'co-slow-fx', currency: 'USD' });
+        prisma.treasuryInvestment.findMany.mockResolvedValue([
+          {
+            id: 'inv-1',
+            companyId: 'co-slow-fx',
+            assetType: 'STOCK',
+            name: 'EU Stock',
+            currency: 'EUR',
+            totalInvested: 10000,
+            currentValue: 12500,
+          },
+        ]);
+        prisma.employee.findMany.mockResolvedValue([]);
+        prisma.expense.findMany.mockResolvedValue([]);
+
+        const startedAt = Date.now();
+        const data = await dashboardService.getDashboard('co-slow-fx');
+        const elapsedMs = Date.now() - startedAt;
+
+        expect(elapsedMs).toBeLessThan(3000);
+        expect(data.availableCash).toBe(100000);
+        // Should return fast without hanging on external FX API
+        expect(data.portfolioValue).toBeGreaterThanOrEqual(0);
+      } finally {
+        global.fetch = originalFetch;
+      }
     });
   });
 });

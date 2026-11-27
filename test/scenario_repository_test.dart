@@ -193,6 +193,32 @@ void main() {
       expect(result.simulated.runway, 0.0);
       expect(result.simulated.cash, -1000.0);
     });
+
+    test('normalizes Infinity, "Infinity", and NaN runway values safely to null', () {
+      final dataInf = _simulateResponse()['data'] as Map<String, dynamic>;
+      dataInf['simulated'] = <String, dynamic>{
+        'cash': 300000.0,
+        'burn': -5000.0,
+        'runway': double.infinity,
+      };
+      expect(SimulationResult.fromJson(dataInf).simulated.runway, isNull);
+
+      final dataNan = _simulateResponse()['data'] as Map<String, dynamic>;
+      dataNan['simulated'] = <String, dynamic>{
+        'cash': 300000.0,
+        'burn': -5000.0,
+        'runway': double.nan,
+      };
+      expect(SimulationResult.fromJson(dataNan).simulated.runway, isNull);
+
+      final dataStr = _simulateResponse()['data'] as Map<String, dynamic>;
+      dataStr['simulated'] = <String, dynamic>{
+        'cash': 300000.0,
+        'burn': -5000.0,
+        'runway': 'Infinity',
+      };
+      expect(SimulationResult.fromJson(dataStr).simulated.runway, isNull);
+    });
   });
 
   // ── Repository: getScenariosByCompany ──────────────────────────────────────

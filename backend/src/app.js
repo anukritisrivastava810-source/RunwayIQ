@@ -12,6 +12,7 @@ import { fileURLToPath } from 'url';
 
 import { errorHandler } from './middleware/errorHandler.js';
 import { notFound } from './middleware/notFound.js';
+import { extractUser } from './middleware/auth.middleware.js';
 import apiRoutes from './routes/index.js';
 import { logger } from './utils/logger.js';
 import prisma from './config/prisma.js';
@@ -79,6 +80,9 @@ app.get('/health/system', (req, res) => {
     nodeVersion: process.version
   });
 });
+
+// Attach user from JWT if present
+app.use(extractUser);
 
 // API Routes
 app.use('/api/v1', apiRoutes);

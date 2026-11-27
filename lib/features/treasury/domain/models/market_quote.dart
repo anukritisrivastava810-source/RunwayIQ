@@ -18,6 +18,17 @@ class MarketQuote {
   final int ageSeconds;
   final bool isRealTime;
   final bool isStale;
+  final String? baseCurrency;
+  final double? fxRate;
+  final String? fxStatus; // 'IDENTITY', 'LIVE', 'CACHED', 'STALE', 'UNAVAILABLE'
+  final double? nativeInvested;
+  final double? nativeCurrentValue;
+  final double? nativeUnrealizedPnl;
+  final double? convertedInvested;
+  final double? convertedCurrentValue;
+  final double? convertedUnrealizedPnl;
+  final DateTime? fxRetrievedAt;
+  final String? fxError;
 
   const MarketQuote({
     required this.investmentId,
@@ -39,9 +50,23 @@ class MarketQuote {
     this.ageSeconds = 0,
     this.isRealTime = false,
     this.isStale = false,
+    this.baseCurrency,
+    this.fxRate,
+    this.fxStatus,
+    this.nativeInvested,
+    this.nativeCurrentValue,
+    this.nativeUnrealizedPnl,
+    this.convertedInvested,
+    this.convertedCurrentValue,
+    this.convertedUnrealizedPnl,
+    this.fxRetrievedAt,
+    this.fxError,
   });
 
   factory MarketQuote.fromJson(Map<String, dynamic> json) {
+    double? parseOptDouble(dynamic v) =>
+        v != null ? double.tryParse(v.toString()) : null;
+
     return MarketQuote(
       investmentId: json['investmentId']?.toString() ?? '',
       companyId: json['companyId']?.toString() ?? '',
@@ -52,12 +77,8 @@ class MarketQuote {
           ? (json['price'] as num).toDouble()
           : double.tryParse(json['price']?.toString() ?? '0') ?? 0.0,
       currency: json['currency']?.toString() ?? 'USD',
-      units: json['units'] != null
-          ? double.tryParse(json['units'].toString())
-          : null,
-      currentValue: json['currentValue'] != null
-          ? double.tryParse(json['currentValue'].toString())
-          : null,
+      units: parseOptDouble(json['units']),
+      currentValue: parseOptDouble(json['currentValue']),
       totalInvested: (json['totalInvested'] is num)
           ? (json['totalInvested'] as num).toDouble()
           : double.tryParse(json['totalInvested']?.toString() ?? '0') ?? 0.0,
@@ -74,6 +95,19 @@ class MarketQuote {
           : int.tryParse(json['ageSeconds']?.toString() ?? '0') ?? 0,
       isRealTime: json['isRealTime'] == true,
       isStale: json['isStale'] == true,
+      baseCurrency: json['baseCurrency']?.toString(),
+      fxRate: parseOptDouble(json['fxRate']),
+      fxStatus: json['fxStatus']?.toString(),
+      nativeInvested: parseOptDouble(json['nativeInvested']),
+      nativeCurrentValue: parseOptDouble(json['nativeCurrentValue']),
+      nativeUnrealizedPnl: parseOptDouble(json['nativeUnrealizedPnl']),
+      convertedInvested: parseOptDouble(json['convertedInvested']),
+      convertedCurrentValue: parseOptDouble(json['convertedCurrentValue']),
+      convertedUnrealizedPnl: parseOptDouble(json['convertedUnrealizedPnl']),
+      fxRetrievedAt: json['fxRetrievedAt'] != null
+          ? DateTime.tryParse(json['fxRetrievedAt'].toString())
+          : null,
+      fxError: json['fxError'] as String?,
     );
   }
 
@@ -98,8 +132,29 @@ class MarketQuote {
       'ageSeconds': ageSeconds,
       'isRealTime': isRealTime,
       'isStale': isStale,
+      if (baseCurrency != null) 'baseCurrency': baseCurrency,
+      if (fxRate != null) 'fxRate': fxRate,
+      if (fxStatus != null) 'fxStatus': fxStatus,
+      if (nativeInvested != null) 'nativeInvested': nativeInvested,
+      if (nativeCurrentValue != null) 'nativeCurrentValue': nativeCurrentValue,
+      if (nativeUnrealizedPnl != null)
+        'nativeUnrealizedPnl': nativeUnrealizedPnl,
+      if (convertedInvested != null) 'convertedInvested': convertedInvested,
+      if (convertedCurrentValue != null)
+        'convertedCurrentValue': convertedCurrentValue,
+      if (convertedUnrealizedPnl != null)
+        'convertedUnrealizedPnl': convertedUnrealizedPnl,
+      if (fxRetrievedAt != null)
+        'fxRetrievedAt': fxRetrievedAt!.toIso8601String(),
+      if (fxError != null) 'fxError': fxError,
     };
   }
+
+  bool get isForeignCurrency =>
+      baseCurrency != null &&
+      baseCurrency!.toUpperCase() != currency.toUpperCase();
+
+  bool get isFxConverted => fxRate != null && fxStatus != 'UNAVAILABLE';
 
   /// Unrealized profit/loss in amount: Current Value - Total Invested
   double? get unrealizedGainLoss {

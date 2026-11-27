@@ -446,4 +446,105 @@ describe('Scenario Controller & Service — Company Scope & Simulation', () => {
       });
     });
   });
+
+  // =========================================================================
+  // Scenario Persistence CRUD (POST, PUT, DELETE)
+  // =========================================================================
+  describe('Scenario CRUD Endpoints', () => {
+    it('POST /api/v1/scenarios creates a persisted scenario for the company', async () => {
+      prisma.company.findUnique.mockResolvedValueOnce({ id: companyAId, name: 'Company A' });
+      prisma.scenario.create.mockResolvedValueOnce({
+        id: scenarioAId,
+        companyId: companyAId,
+        name: 'Hire 2 Engineers',
+        baseCash: 300000,
+        baseMonthlyBurn: 30000,
+        baseMonthlyRevenue: 0,
+        baseRunwayMonths: 10,
+        additionalBurn: 15000,
+        additionalRevenue: 0,
+        additionalCash: 0,
+        simulatedRunway: 6.67,
+        currency: 'USD',
+        isActive: true,
+      });
+
+      const res = await request(app)
+        .post('/api/v1/scenarios')
+        .set('Authorization', `Bearer ${tokenCompanyA}`)
+        .send({
+          companyId: companyAId,
+          name: 'Hire 2 Engineers',
+          baseCash: 300000,
+          baseMonthlyBurn: 30000,
+          baseMonthlyRevenue: 0,
+          baseRunwayMonths: 10,
+          additionalBurn: 15000,
+          additionalRevenue: 0,
+          additionalCash: 0,
+          simulatedRunway: 6.67,
+          currency: 'USD',
+        });
+
+      expect(res.statusCode).toBe(201);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.id).toBe(scenarioAId);
+      expect(res.body.data.name).toBe('Hire 2 Engineers');
+    });
+
+    it('PUT /api/v1/scenarios/:id updates an existing scenario and returns 403 for cross-company access', async () => {
+      prisma.scenario.findUnique.mockResolvedValueOnce({
+        id: scenarioAId,
+        companyId: companyAId,
+        name: 'Old Name',
+      });
+      prisma.scenario.update.mockResolvedValueOnce({
+        id: scenarioAId,
+        companyId: companyAId,
+        name: 'Renamed Scenario',
+        additionalBurn: 20000,
+      });
+
+      const res = await request(app)
+        .put(`/api/v1/scenarios/${scenarioAId}`)
+        .set('Authorization', `Bearer ${tokenCompanyA}`)
+        .send({
+          id: scenarioAId,
+          companyId: companyAId,
+          name: 'Renamed Scenario',
+          additionalBurn: 20000,
+        });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body.data.name).toBe('Renamed Scenario');
+
+      // Cross-company check
+      prisma.scenario.findUnique.mockResolvedValueOnce({
+        id: scenarioAId,
+        companyId: companyAId,
+        name: 'Old Name',
+      });
+      const forbiddenRes = await request(app)
+        .put(`/api/v1/scenarios/${scenarioAId}`)
+        .set('Authorization', `Bearer ${tokenCompanyB}`)
+        .send({ name: 'Hijack' });
+      expect(forbiddenRes.statusCode).toBe(403);
+    });
+
+    it('DELETE /api/v1/scenarios/:id deletes a scenario', async () => {
+      prisma.scenario.findUnique.mockResolvedValueOnce({
+        id: scenarioAId,
+        companyId: companyAId,
+        name: 'To Delete',
+      });
+      prisma.scenario.delete.mockResolvedValueOnce({ id: scenarioAId });
+
+      const res = await request(app)
+        .delete(`/api/v1/scenarios/${scenarioAId}`)
+        .set('Authorization', `Bearer ${tokenCompanyA}`);
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body.success).toBe(true);
+    });
+  });
 });

@@ -126,7 +126,7 @@ async function main() {
       roundType: FundingRoundType.SEED,
       amountRaised: 2000000,
       currency: Currency.USD,
-      equityPercent: 0.1333,
+      equityPercent: 13.33,
       preMoneyVal: 13000000,
       postMoneyVal: 15000000,
       closedAt: new Date('2024-01-15'),

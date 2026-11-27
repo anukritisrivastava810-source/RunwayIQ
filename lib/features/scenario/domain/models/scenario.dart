@@ -47,9 +47,20 @@ class Scenario {
 
   static double _parseDecimal(dynamic value) {
     if (value == null) return 0.0;
-    if (value is num) return value.toDouble();
-    if (value is String) return double.tryParse(value) ?? 0.0;
-    return 0.0;
+    double? parsed;
+    if (value is num) parsed = value.toDouble();
+    if (value is String) parsed = double.tryParse(value);
+    if (parsed == null || !parsed.isFinite) return 0.0;
+    return parsed;
+  }
+
+  static double? _parseNullableDecimal(dynamic value) {
+    if (value == null) return null;
+    double? parsed;
+    if (value is num) parsed = value.toDouble();
+    if (value is String) parsed = double.tryParse(value);
+    if (parsed == null || !parsed.isFinite) return null;
+    return parsed;
   }
 
   factory Scenario.fromJson(Map<String, dynamic> json) {
@@ -65,9 +76,7 @@ class Scenario {
       additionalBurn: _parseDecimal(json['additionalBurn']),
       additionalRevenue: _parseDecimal(json['additionalRevenue']),
       additionalCash: _parseDecimal(json['additionalCash']),
-      simulatedRunway: json['simulatedRunway'] != null
-          ? _parseDecimal(json['simulatedRunway'])
-          : null,
+      simulatedRunway: _parseNullableDecimal(json['simulatedRunway']),
       currency: json['currency'] as String? ?? 'USD',
       isActive: json['isActive'] as bool? ?? true,
       createdAt: json['createdAt'] != null
@@ -221,9 +230,20 @@ class SimulationFinancials {
 
   static double _parseDecimal(dynamic value) {
     if (value == null) return 0.0;
-    if (value is num) return value.toDouble();
-    if (value is String) return double.tryParse(value) ?? 0.0;
-    return 0.0;
+    double? parsed;
+    if (value is num) parsed = value.toDouble();
+    if (value is String) parsed = double.tryParse(value);
+    if (parsed == null || !parsed.isFinite) return 0.0;
+    return parsed;
+  }
+
+  static double? _parseNullableDecimal(dynamic value) {
+    if (value == null) return null;
+    double? parsed;
+    if (value is num) parsed = value.toDouble();
+    if (value is String) parsed = double.tryParse(value);
+    if (parsed == null || !parsed.isFinite) return null;
+    return parsed;
   }
 
   factory SimulationFinancials.fromJson(Map<String, dynamic> json) {
@@ -231,7 +251,7 @@ class SimulationFinancials {
       cash: _parseDecimal(json['cash']),
       burn: _parseDecimal(json['burn']),
       // null ← Infinity serialized by backend; keep null to let UI format it.
-      runway: json['runway'] != null ? _parseDecimal(json['runway']) : null,
+      runway: _parseNullableDecimal(json['runway']),
     );
   }
 }

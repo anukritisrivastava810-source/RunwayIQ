@@ -7,8 +7,38 @@ const repository = new ScenarioRepository();
 const analyticsService = new AnalyticsService();
 
 export class ScenarioService {
+  _sanitizeRunwayForDb(value, { allowNull = false } = {}) {
+    if (value === null || value === undefined) {
+      return allowNull ? null : 0;
+    }
+    const num = Number(value);
+    if (!Number.isFinite(num)) {
+      return allowNull ? null : 0;
+    }
+    return Math.min(Math.max(num, 0), 999.99);
+  }
+
+  _sanitizeScenarioPayload(data, { isUpdate = false } = {}) {
+    const sanitized = { ...data };
+    if (isUpdate) {
+      delete sanitized.id;
+      delete sanitized.companyId;
+    }
+    if (!isUpdate || sanitized.baseRunwayMonths !== undefined) {
+      sanitized.baseRunwayMonths = this._sanitizeRunwayForDb(sanitized.baseRunwayMonths, {
+        allowNull: false,
+      });
+    }
+    if (sanitized.simulatedRunway !== undefined) {
+      sanitized.simulatedRunway = this._sanitizeRunwayForDb(sanitized.simulatedRunway, {
+        allowNull: true,
+      });
+    }
+    return sanitized;
+  }
+
   async createScenario(data) {
-    return await repository.create(data);
+    return await repository.create(this._sanitizeScenarioPayload(data, { isUpdate: false }));
   }
 
   async getScenarioById(id) {
@@ -20,7 +50,7 @@ export class ScenarioService {
   }
 
   async updateScenario(id, data) {
-    return await repository.update(id, data);
+    return await repository.update(id, this._sanitizeScenarioPayload(data, { isUpdate: true }));
   }
 
   async deleteScenario(id) {
@@ -52,9 +82,11 @@ export class ScenarioService {
 
     const { additionalBurn = 0, additionalRevenue = 0, additionalCash = 0 } = adjustments;
     
-    // Fetch baseline
+    // Fetch baseline metrics (incorporates CompanyFinancialBaseline + post-onboarding records)
     const baseCash = await analyticsService.getCurrentCash(companyId);
     const baseBurn = await analyticsService.getMonthlyBurnRate(companyId);
+    const financialBaseline = await analyticsService.getFinancialBaseline(companyId);
+    const baseRevenue = Number(financialBaseline?.monthlyRevenue || 0);
 
     // Apply adjustments
     const simulatedCash = baseCash + Number(additionalCash);
@@ -63,16 +95,16 @@ export class ScenarioService {
     // Recalculate Runway
     // Established financial formulas:
     // Runway = Cash / Monthly Burn Rate (when Burn > 0)
-    // When Burn <= 0, burn is zero or negative (cash-flow break-even or positive), runway is Infinity.
+    // When Burn <= 0, burn is zero or negative (cash-flow break-even or positive), runway is null (unlimited).
     // If cash is depleted (Cash <= 0), runway is 0.
-    let simulatedRunway = Infinity;
+    let simulatedRunway = null;
     if (simulatedBurn > 0) {
       simulatedRunway = simulatedCash <= 0 ? 0 : simulatedCash / simulatedBurn;
     } else if (simulatedCash <= 0) {
       simulatedRunway = 0;
     }
 
-    let baseRunway = Infinity;
+    let baseRunway = null;
     if (baseBurn > 0) {
       baseRunway = baseCash <= 0 ? 0 : baseCash / baseBurn;
     } else if (baseCash <= 0) {
@@ -83,6 +115,7 @@ export class ScenarioService {
       baseline: {
         cash: baseCash,
         burn: baseBurn,
+        revenue: baseRevenue,
         runway: baseRunway
       },
       simulated: {

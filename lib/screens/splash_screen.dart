@@ -1,8 +1,22 @@
 import 'package:flutter/material.dart';
+import '../core/auth/token_storage.dart';
+import '../features/auth/data/repositories/auth_repository.dart';
+import '../features/onboarding/data/repositories/onboarding_repository.dart';
+import '../features/onboarding/presentation/onboarding_wrapper.dart';
 import 'login_screen.dart';
+import 'main_layout.dart';
 
 class SplashScreen extends StatefulWidget {
-  const SplashScreen({super.key});
+  final AuthRepository? authRepository;
+  final OnboardingRepository? onboardingRepository;
+  final Duration splashDelay;
+
+  const SplashScreen({
+    super.key,
+    this.authRepository,
+    this.onboardingRepository,
+    this.splashDelay = const Duration(seconds: 3),
+  });
 
   @override
   State<SplashScreen> createState() => _SplashScreenState();
@@ -22,14 +36,50 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(_controller);
     
     _controller.forward();
+    _initializeAppSession();
+  }
 
-    Future.delayed(const Duration(seconds: 3), () {
-      if (mounted) {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const LoginScreen()),
-        );
+  Future<void> _initializeAppSession() async {
+    final results = await Future.wait<dynamic>([
+      Future<void>.delayed(widget.splashDelay),
+      _resolveStartupDestination(),
+    ]);
+
+    if (!mounted) return;
+    final destination = results[1] as Widget;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => destination),
+    );
+  }
+
+  Future<Widget> _resolveStartupDestination() async {
+    try {
+      final token = await TokenStorage.getToken();
+      if (token == null || token.isEmpty) {
+        return const LoginScreen();
       }
-    });
+
+      if (TokenStorage.isTokenExpired(token)) {
+        await TokenStorage.clearSession();
+        return const LoginScreen();
+      }
+
+      final authRepo = widget.authRepository ?? AuthRepository();
+      await authRepo.refreshSession();
+
+      final onboardingRepo =
+          widget.onboardingRepository ?? OnboardingRepository();
+      final isCompleted = await onboardingRepo.isOnboardingCompleted();
+      final companyId = await TokenStorage.getCompanyId();
+
+      if (isCompleted || (companyId != null && companyId.isNotEmpty)) {
+        return const MainLayout();
+      }
+      return const OnboardingWrapper();
+    } catch (_) {
+      await TokenStorage.clearSession();
+      return const LoginScreen();
+    }
   }
 
   @override

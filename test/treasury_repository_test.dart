@@ -250,5 +250,144 @@ void main() {
       expect(mockClient.lastData['ticker'], 'AAPL');
       expect(mockClient.lastData['totalInvested'], 12000.0);
     });
+
+    test('TreasuryRepository requests quote via GET /treasury/:id/quote', () async {
+      final mockClient = MockApiClient();
+      final repo = TreasuryRepository(apiClient: mockClient);
+
+      mockClient.getResponse = {
+        'data': {
+          'investmentId': 'inv-quote-1',
+          'companyId': 'comp-1',
+          'name': 'Apple Inc.',
+          'assetType': 'STOCK',
+          'ticker': 'AAPL',
+          'price': 195.50,
+          'currency': 'USD',
+          'units': 50.0,
+          'currentValue': 9775.0,
+          'totalInvested': 7500.0,
+          'persisted': true,
+          'retrievedAt': '2026-10-27T10:00:00.000Z',
+          'cached': false,
+          'cacheStatus': 'MISS',
+          'source': 'LIVE',
+          'ageSeconds': 0,
+          'isRealTime': false,
+          'isStale': false,
+        }
+      };
+
+      final quote = await repo.getInvestmentQuote('inv-quote-1');
+
+      expect(quote.investmentId, 'inv-quote-1');
+      expect(quote.ticker, 'AAPL');
+      expect(quote.price, 195.50);
+      expect(quote.currentValue, 9775.0);
+      expect(quote.persisted, isTrue);
+      expect(quote.cached, isFalse);
+      expect(mockClient.lastPath, '/treasury/inv-quote-1/quote');
+      expect(mockClient.lastQueryParams, isNull);
+    });
+
+    test('TreasuryRepository passes forceRefresh query param to quote endpoint', () async {
+      final mockClient = MockApiClient();
+      final repo = TreasuryRepository(apiClient: mockClient);
+
+      mockClient.getResponse = {
+        'data': {
+          'investmentId': 'inv-quote-2',
+          'companyId': 'comp-1',
+          'name': 'Tesla Inc.',
+          'assetType': 'STOCK',
+          'ticker': 'TSLA',
+          'price': 220.0,
+          'currency': 'USD',
+          'units': 10.0,
+          'currentValue': 2200.0,
+          'totalInvested': 2000.0,
+          'persisted': true,
+          'retrievedAt': '2026-10-27T10:00:00.000Z',
+          'cached': false,
+          'cacheStatus': 'MISS',
+          'source': 'LIVE',
+          'ageSeconds': 0,
+          'isRealTime': false,
+          'isStale': false,
+        }
+      };
+
+      final quote = await repo.getInvestmentQuote('inv-quote-2', forceRefresh: true);
+
+      expect(quote.investmentId, 'inv-quote-2');
+      expect(quote.ticker, 'TSLA');
+      expect(mockClient.lastPath, '/treasury/inv-quote-2/quote');
+      expect(mockClient.lastQueryParams, {'forceRefresh': 'true'});
+    });
+
+    test('TreasuryRepository fetches multi-currency portfolio summary and parses FX holdings', () async {
+      final mockClient = MockApiClient();
+      final repo = TreasuryRepository(apiClient: mockClient);
+
+      mockClient.getResponse = {
+        'data': {
+          'baseCurrency': 'USD',
+          'portfolioValue': 2850.0,
+          'totalInvested': 2100.0,
+          'investmentGainLoss': 750.0,
+          'investmentGainLossPercent': 35.71,
+          'unconvertedCount': 1,
+          'hasUnconvertedHoldings': true,
+          'holdings': [
+            {
+              'id': 'inv-eur',
+              'name': 'SAP SE',
+              'assetType': 'STOCK',
+              'currency': 'EUR',
+              'nativeInvested': 1000.0,
+              'nativeCurrentValue': 1500.0,
+              'nativeUnrealizedPnl': 500.0,
+              'baseCurrency': 'USD',
+              'fxRate': 1.10,
+              'convertedInvested': 1100.0,
+              'convertedCurrentValue': 1650.0,
+              'convertedUnrealizedPnl': 550.0,
+              'fxStatus': 'LIVE',
+            },
+            {
+              'id': 'inv-inr',
+              'name': 'HDFC FD',
+              'assetType': 'FIXED_DEPOSIT',
+              'currency': 'INR',
+              'nativeInvested': 500000.0,
+              'nativeCurrentValue': 500000.0,
+              'nativeUnrealizedPnl': 0.0,
+              'baseCurrency': 'USD',
+              'fxRate': null,
+              'convertedInvested': null,
+              'convertedCurrentValue': null,
+              'convertedUnrealizedPnl': null,
+              'fxStatus': 'UNAVAILABLE',
+              'fxError': 'FX rate unavailable',
+            },
+          ],
+        }
+      };
+
+      final summary = await repo.getPortfolioSummary('comp-fx');
+
+      expect(mockClient.lastPath, '/treasury/company/comp-fx/summary');
+      expect(summary.baseCurrency, 'USD');
+      expect(summary.portfolioValue, 2850.0);
+      expect(summary.totalInvested, 2100.0);
+      expect(summary.unconvertedCount, 1);
+      expect(summary.hasUnconvertedHoldings, isTrue);
+      expect(summary.holdings.length, 2);
+      expect(summary.holdings[0].isForeignCurrency, isTrue);
+      expect(summary.holdings[0].isConverted, isTrue);
+      expect(summary.holdings[0].convertedCurrentValue, 1650.0);
+      expect(summary.holdings[1].isConverted, isFalse);
+      expect(summary.holdings[1].fxStatus, 'UNAVAILABLE');
+    });
   });
 }

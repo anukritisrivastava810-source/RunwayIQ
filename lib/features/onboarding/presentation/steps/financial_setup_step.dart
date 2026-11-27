@@ -11,6 +11,8 @@ class FinancialSetupStep extends StatefulWidget {
   final VoidCallback? onNext;
   final String? companyId;
   final String? companyCurrency;
+  final bool isSubmitting;
+  final String? buttonText;
 
   const FinancialSetupStep({
     super.key,
@@ -18,6 +20,8 @@ class FinancialSetupStep extends StatefulWidget {
     this.onNext,
     this.companyId,
     this.companyCurrency,
+    this.isSubmitting = false,
+    this.buttonText,
   });
 
   bool get isStandalone => companyId != null || data == null;
@@ -389,7 +393,8 @@ class _FinancialSetupStepState extends State<FinancialSetupStep> {
 
             const SizedBox(height: 48),
             CustomButton(
-              text: 'Continue',
+              text: widget.buttonText ?? 'Continue',
+              isLoading: widget.isSubmitting,
               onPressed: _submitOnboarding,
             ),
           ],
@@ -408,11 +413,13 @@ class _FinancialSetupStepState extends State<FinancialSetupStep> {
       ),
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
       validator: (value) {
-        if (value == null || value.isEmpty) return 'Required';
-        if (double.tryParse(value) == null) return 'Must be a valid number';
+        if (value == null || value.trim().isEmpty) return 'Required';
+        final parsed = double.tryParse(value.trim());
+        if (parsed == null) return 'Must be a valid number';
+        if (parsed < 0) return 'Must be 0 or greater';
         return null;
       },
-      onSaved: (value) => onSaved(double.parse(value!)),
+      onSaved: (value) => onSaved(double.parse(value!.trim())),
     );
   }
 }

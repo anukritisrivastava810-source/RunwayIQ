@@ -7,10 +7,18 @@ import '../features/company/domain/models/company.dart';
 import '../features/funding/data/repositories/funding_round_repository.dart';
 import '../features/funding/domain/models/funding_round.dart';
 import '../features/onboarding/presentation/steps/funding_step.dart';
+import '../core/auth/token_storage.dart';
 import '../core/network/api_exceptions.dart';
 
 class FundingScreen extends StatefulWidget {
-  const FundingScreen({super.key});
+  final CompanyRepository? companyRepository;
+  final FundingRoundRepository? fundingRoundRepository;
+
+  const FundingScreen({
+    super.key,
+    this.companyRepository,
+    this.fundingRoundRepository,
+  });
 
   @override
   State<FundingScreen> createState() => _FundingScreenState();
@@ -22,6 +30,11 @@ class _FundingScreenState extends State<FundingScreen> {
   String _errorMessage = '';
   Company? _activeCompany;
   List<FundingRound> _fundingRounds = [];
+
+  CompanyRepository get _companyRepository =>
+      widget.companyRepository ?? CompanyRepository();
+  FundingRoundRepository get _fundingRoundRepository =>
+      widget.fundingRoundRepository ?? FundingRoundRepository();
 
   @override
   void initState() {
@@ -37,16 +50,23 @@ class _FundingScreenState extends State<FundingScreen> {
     });
 
     try {
-      // Resolve active company using the same pattern as DashboardScreen.
-      final companies = await CompanyRepository().getCompanies();
+      final savedCompanyId = await TokenStorage.getCompanyId();
+      final companies = await _companyRepository.getCompanies();
       if (companies.isEmpty) {
         _activeCompany = null;
         _fundingRounds = [];
       } else {
-        _activeCompany = companies.first;
+        if (savedCompanyId != null && savedCompanyId.isNotEmpty) {
+          _activeCompany = companies.firstWhere(
+            (c) => c.id == savedCompanyId,
+            orElse: () => companies.first,
+          );
+        } else {
+          _activeCompany = companies.first;
+        }
         final companyId = _activeCompany!.id;
         if (companyId != null && companyId.isNotEmpty) {
-          _fundingRounds = await FundingRoundRepository()
+          _fundingRounds = await _fundingRoundRepository
               .getFundingRoundsByCompany(companyId);
         } else {
           _fundingRounds = [];
@@ -70,9 +90,17 @@ class _FundingScreenState extends State<FundingScreen> {
   Future<void> _openAddFundingRound() async {
     // Ensure active company exists
     if (_activeCompany == null) {
-      final companies = await CompanyRepository().getCompanies();
+      final savedCompanyId = await TokenStorage.getCompanyId();
+      final companies = await _companyRepository.getCompanies();
       if (companies.isNotEmpty) {
-        _activeCompany = companies.first;
+        if (savedCompanyId != null && savedCompanyId.isNotEmpty) {
+          _activeCompany = companies.firstWhere(
+            (c) => c.id == savedCompanyId,
+            orElse: () => companies.first,
+          );
+        } else {
+          _activeCompany = companies.first;
+        }
       }
     }
 
@@ -238,8 +266,9 @@ class _FundingScreenState extends State<FundingScreen> {
       BuildContext context, ThemeData theme, FundingRound round) {
     final label = round.roundType.displayName;
     final initial = label.isNotEmpty ? label[0] : 'R';
-    final equityLabel = round.equityPercent != null
-        ? '${(round.equityPercent! * 100).toStringAsFixed(1)}% equity'
+    final equityVal = round.equityPercent;
+    final equityLabel = equityVal != null
+        ? '${equityVal.toStringAsFixed(1)}% equity'
         : '';
 
     return ListTile(

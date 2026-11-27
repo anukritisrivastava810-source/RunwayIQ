@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:runway_iq/core/network/api_client.dart';
 import 'package:runway_iq/core/network/api_exceptions.dart';
 import 'package:runway_iq/features/company/data/repositories/company_repository.dart';
@@ -121,6 +122,10 @@ Future<void> _pumpRunwayScreen(
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
   group('RunwayScreen Widget Tests', () {
     testWidgets('shows loading indicator while fetching initial data',
         (WidgetTester tester) async {
@@ -411,6 +416,203 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Session expired'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('loads a saved scenario, updates it, and refreshes simulation',
+        (WidgetTester tester) async {
+      final client = _setupWithCompany(scenarios: [
+        {
+          'id': 's-edit-1',
+          'companyId': 'co-1',
+          'name': 'Seed Expansion',
+          'baseCash': 300000.0,
+          'baseMonthlyBurn': 30000.0,
+          'additionalBurn': 12500.5,
+          'additionalRevenue': 2000.0,
+          'additionalCash': 0.0,
+          'currency': 'USD',
+          'isActive': true,
+        }
+      ]);
+      client.putResponses['/scenarios/s-edit-1'] = {
+        'data': {
+          'id': 's-edit-1',
+          'companyId': 'co-1',
+          'name': 'Seed Expansion v2',
+          'baseCash': 300000.0,
+          'baseMonthlyBurn': 30000.0,
+          'additionalBurn': 20000.0,
+          'additionalRevenue': 2000.0,
+          'additionalCash': 0.0,
+          'currency': 'USD',
+          'isActive': true,
+        }
+      };
+
+      await _pumpRunwayScreen(tester, client);
+      await tester.pumpAndSettle();
+
+      // Tap saved scenario to load it
+      await tester.tap(find.text('Seed Expansion'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('12500.5'), findsOneWidget);
+      expect(find.text('Update Selected'), findsOneWidget);
+
+      // Modify additional burn and update selected scenario
+      final burnField = find.widgetWithText(TextField, 'Additional Monthly Burn');
+      await tester.enterText(burnField, '20000');
+
+      client.getResponses['/scenarios/company/co-1'] = {
+        'data': [
+          {
+            'id': 's-edit-1',
+            'companyId': 'co-1',
+            'name': 'Seed Expansion v2',
+            'baseCash': 300000.0,
+            'baseMonthlyBurn': 30000.0,
+            'additionalBurn': 20000.0,
+            'additionalRevenue': 2000.0,
+            'additionalCash': 0.0,
+            'currency': 'USD',
+            'isActive': true,
+          }
+        ]
+      };
+      client.postResponses['/scenarios/simulate'] = {
+        'data': {
+          'companyId': 'co-1',
+          'scenarioId': 's-edit-1',
+          'scenarioName': 'Seed Expansion v2',
+          'baseline': {'cash': 300000.0, 'burn': 30000.0, 'runway': 10.0},
+          'simulated': {'cash': 300000.0, 'burn': 48000.0, 'runway': 6.25},
+          'adjustments': {
+            'additionalBurn': 20000.0,
+            'additionalRevenue': 2000.0,
+            'additionalCash': 0.0,
+          },
+        }
+      };
+
+      final updateBtn = find.text('Update Selected');
+      await tester.ensureVisible(updateBtn);
+      await tester.tap(updateBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Update Scenario'), findsOneWidget);
+      final nameField = find.widgetWithText(TextField, 'Scenario Name');
+      await tester.enterText(nameField, 'Seed Expansion v2');
+
+      await tester.tap(find.widgetWithText(TextButton, 'Update'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Seed Expansion v2'), findsOneWidget);
+      expect(find.text('Scenario updated successfully'), findsOneWidget);
+      expect(find.text('6.3'), findsOneWidget);
+    });
+
+    testWidgets('persists saved scenarios across cold RunwayScreen reload',
+        (WidgetTester tester) async {
+      final client = _setupWithCompany();
+      client.postResponses['/scenarios'] = {
+        'data': {
+          'id': 's-persist-1',
+          'companyId': 'co-1',
+          'name': 'Cold Reload Test',
+          'baseCash': 300000.0,
+          'baseMonthlyBurn': 30000.0,
+          'additionalBurn': 0.0,
+          'additionalRevenue': 5000.0,
+          'additionalCash': 100000.0,
+          'currency': 'USD',
+          'isActive': true,
+        }
+      };
+
+      await _pumpRunwayScreen(tester, client);
+      await tester.pumpAndSettle();
+
+      // Save scenario
+      client.getResponses['/scenarios/company/co-1'] = {
+        'data': [
+          {
+            'id': 's-persist-1',
+            'companyId': 'co-1',
+            'name': 'Cold Reload Test',
+            'baseCash': 300000.0,
+            'baseMonthlyBurn': 30000.0,
+            'additionalBurn': 0.0,
+            'additionalRevenue': 5000.0,
+            'additionalCash': 100000.0,
+            'currency': 'USD',
+            'isActive': true,
+          }
+        ]
+      };
+
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+          find.widgetWithText(TextField, 'Scenario Name'), 'Cold Reload Test');
+      await tester.tap(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Save'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Simulate cold restart by pumping a completely new widget tree
+      await tester.pumpWidget(Container());
+      await _pumpRunwayScreen(tester, client);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Cold Reload Test'), findsOneWidget);
+    });
+
+    testWidgets('handles zero/negative simulated burn cleanly without Infinity/NaN',
+        (WidgetTester tester) async {
+      final client = _setupWithCompany(baseCash: 300000.0, baseBurn: 20000.0, simulatedRunway: 15.0);
+      await _pumpRunwayScreen(tester, client);
+      await tester.pumpAndSettle();
+
+      client.postResponses['/scenarios/simulate'] = {
+        'data': {
+          'companyId': 'co-1',
+          'baseline': {'cash': 300000.0, 'burn': 20000.0, 'runway': 15.0},
+          'simulated': {'cash': 300000.0, 'burn': -5000.0, 'runway': null},
+          'adjustments': {
+            'additionalBurn': 0.0,
+            'additionalRevenue': 25000.0,
+            'additionalCash': 0.0,
+          },
+        }
+      };
+
+      final revField = find.widgetWithText(TextField, 'Additional Monthly Revenue');
+      await tester.ensureVisible(revField);
+      await tester.enterText(revField, '25000');
+      final simBtn = find.text('Simulate');
+      await tester.ensureVisible(simBtn);
+      await tester.tap(simBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('∞'), findsOneWidget);
+      expect(find.text('Unlimited'), findsOneWidget);
+      expect(find.text('Unlimited runway'), findsOneWidget);
+      expect(find.textContaining('Infinity'), findsNothing);
+      expect(find.textContaining('NaN'), findsNothing);
+    });
+
+    testWidgets('shows saved scenarios error banner when scenario fetch fails',
+        (WidgetTester tester) async {
+      final client = _setupWithCompany();
+      client.getErrors['/scenarios/company/co-1'] =
+          ServerException('Could not fetch scenarios');
+
+      await _pumpRunwayScreen(tester, client);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Failed to load saved scenarios.'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
     });
   });

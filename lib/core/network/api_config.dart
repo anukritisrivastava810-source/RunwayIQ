@@ -28,7 +28,7 @@ class ApiConfig {
     return 'http://localhost:8000/api/v1';
   }
 
-  static const Duration receiveTimeout = Duration(milliseconds: 15000);
-  static const Duration connectionTimeout = Duration(milliseconds: 15000);
-  static const Duration sendTimeout = Duration(milliseconds: 15000);
+  static const Duration receiveTimeout = Duration(seconds: 30);
+  static const Duration connectionTimeout = Duration(seconds: 30);
+  static const Duration sendTimeout = Duration(seconds: 30);
 }
