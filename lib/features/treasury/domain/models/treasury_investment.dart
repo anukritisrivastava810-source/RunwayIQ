@@ -152,7 +152,7 @@ class TreasuryInvestment {
       'purchasePrice': purchasePrice,
       'totalInvested': totalInvested,
       'currency': currency.toJson(),
-      'investmentDate': investmentDate.toIso8601String(),
+      'investmentDate': _formatIsoUtc(investmentDate),
     };
     if (id != null) map['id'] = id;
     if (ticker != null && ticker!.isNotEmpty) map['ticker'] = ticker;
@@ -160,11 +160,24 @@ class TreasuryInvestment {
     if (currentPrice != null) map['currentPrice'] = currentPrice;
     if (currentValue != null) map['currentValue'] = currentValue;
     if (maturityDate != null) {
-      map['maturityDate'] = maturityDate!.toIso8601String();
+      map['maturityDate'] = _formatIsoUtc(maturityDate!);
     }
     if (interestRate != null) map['interestRate'] = interestRate;
     if (notes != null && notes!.isNotEmpty) map['notes'] = notes;
     return map;
+  }
+
+  static String _formatIsoUtc(DateTime dt) {
+    if (dt.isUtc) return dt.toIso8601String();
+    return DateTime.utc(
+      dt.year,
+      dt.month,
+      dt.day,
+      dt.hour,
+      dt.minute,
+      dt.second,
+      dt.millisecond,
+    ).toIso8601String();
   }
 
   @override

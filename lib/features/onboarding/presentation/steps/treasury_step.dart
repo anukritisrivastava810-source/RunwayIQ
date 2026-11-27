@@ -5,6 +5,7 @@ import 'package:runway_iq/core/network/api_exceptions.dart';
 import 'package:runway_iq/features/company/data/repositories/company_repository.dart';
 import 'package:runway_iq/features/treasury/data/repositories/treasury_repository.dart';
 import 'package:runway_iq/features/treasury/domain/models/treasury_investment.dart';
+import 'package:runway_iq/features/treasury/domain/repositories/treasury_repository_interface.dart';
 
 class TreasuryStep extends StatefulWidget {
   final OnboardingData? data;
@@ -12,6 +13,8 @@ class TreasuryStep extends StatefulWidget {
   final String? companyId;
   final String? companyCurrency;
   final TreasuryInvestment? initialInvestment;
+  final ITreasuryRepository? treasuryRepository;
+  final CompanyRepository? companyRepository;
 
   const TreasuryStep({
     super.key,
@@ -20,6 +23,8 @@ class TreasuryStep extends StatefulWidget {
     this.companyId,
     this.companyCurrency,
     this.initialInvestment,
+    this.treasuryRepository,
+    this.companyRepository,
   });
 
   bool get isStandalone => companyId != null || data == null || initialInvestment != null;
@@ -50,6 +55,7 @@ class _TreasuryStepState extends State<TreasuryStep> {
   DateTime _investmentDate = DateTime.now();
   DateTime? _maturityDate;
   bool _isSubmitting = false;
+  String? _errorMessage;
 
   bool get _isMarketPriced =>
       _assetType == AssetType.stock ||
@@ -155,13 +161,15 @@ class _TreasuryStepState extends State<TreasuryStep> {
 
     setState(() {
       _isSubmitting = true;
+      _errorMessage = null;
     });
 
     try {
       // 1. Resolve active Company ID
       String? activeCompanyId = widget.companyId ?? widget.initialInvestment?.companyId;
       if (activeCompanyId == null || activeCompanyId.isEmpty) {
-        final companies = await CompanyRepository().getCompanies();
+        final companyRepo = widget.companyRepository ?? CompanyRepository();
+        final companies = await companyRepo.getCompanies();
         if (companies.isNotEmpty) {
           activeCompanyId = companies.first.id;
         }
@@ -207,7 +215,7 @@ class _TreasuryStepState extends State<TreasuryStep> {
         notes: _notesController.text.trim().isNotEmpty ? _notesController.text.trim() : null,
       );
 
-      final treasuryRepo = TreasuryRepository();
+      final treasuryRepo = widget.treasuryRepository ?? TreasuryRepository();
       if (widget.isEditing && widget.initialInvestment?.id != null) {
         await treasuryRepo.updateTreasuryInvestment(widget.initialInvestment!.id!, investment);
       } else {
@@ -228,6 +236,9 @@ class _TreasuryStepState extends State<TreasuryStep> {
       }
     } on ApiException catch (e) {
       if (mounted) {
+        setState(() {
+          _errorMessage = e.message;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(e.message),
@@ -236,10 +247,14 @@ class _TreasuryStepState extends State<TreasuryStep> {
         );
       }
     } catch (e) {
+      final msg = 'An unexpected error occurred: $e';
       if (mounted) {
+        setState(() {
+          _errorMessage = msg;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('An unexpected error occurred: $e'),
+            content: Text(msg),
             backgroundColor: Theme.of(context).colorScheme.error,
           ),
         );
@@ -579,7 +594,43 @@ class _TreasuryStepState extends State<TreasuryStep> {
               ),
               maxLines: 2,
             ),
-            const SizedBox(height: 36),
+            const SizedBox(height: 20),
+
+            if (_errorMessage != null) ...[
+              Container(
+                key: const Key('add_investment_error_banner'),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.error.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: theme.colorScheme.error.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.error_outline,
+                      color: theme.colorScheme.error,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _errorMessage!,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.error,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+            ] else
+              const SizedBox(height: 16),
 
             CustomButton(
               text: widget.isEditing ? 'Save Changes' : 'Add Investment',

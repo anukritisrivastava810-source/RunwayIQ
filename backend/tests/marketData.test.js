@@ -823,7 +823,18 @@ describe('Phase 5: Market Data Service, Caching & Treasury Valuation Integration
       expect(res.body.data.units).toBe(50.0);
       expect(res.body.data.totalInvested).toBe(7500.0);
       expect(prismaMock.treasuryInvestment.create).toHaveBeenCalledWith({
-        data: payload,
+        data: expect.objectContaining({
+          companyId: companyAId,
+          assetType: 'STOCK',
+          name: 'Apple Inc.',
+          ticker: 'AAPL',
+          units: 50.0,
+          purchasePrice: 150.0,
+          totalInvested: 7500.0,
+          currentValue: 7500.0,
+          currency: 'USD',
+          investmentDate: expect.any(Date),
+        }),
       });
     });
 

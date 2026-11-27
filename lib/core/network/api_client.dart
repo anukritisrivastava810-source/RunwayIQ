@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'api_exceptions.dart';
 import 'dio_client.dart';
@@ -82,11 +83,32 @@ class ApiClient {
 
     if (error.response != null) {
       final statusCode = error.response?.statusCode;
-      final responseData = error.response?.data;
+      dynamic responseData = error.response?.data;
+      if (responseData is String && responseData.trim().startsWith('{')) {
+        try {
+          responseData = jsonDecode(responseData);
+        } catch (_) {}
+      }
+
       String message = "An error occurred";
-      
-      if (responseData is Map<String, dynamic> && responseData['message'] != null) {
-        message = responseData['message'].toString();
+
+      if (responseData is Map<String, dynamic>) {
+        final rawMsg = responseData['message'] ?? responseData['error'];
+        if (rawMsg != null && rawMsg.toString().trim().isNotEmpty) {
+          message = rawMsg.toString();
+        }
+        final errors = responseData['errors'];
+        if (errors is List && errors.isNotEmpty) {
+          final firstErr = errors.first;
+          final detail = firstErr is Map && firstErr['message'] != null
+              ? firstErr['message'].toString()
+              : firstErr.toString();
+          if (detail.trim().isNotEmpty && !message.contains(detail)) {
+            message = message == 'Validation Error' ? detail : '$message ($detail)';
+          }
+        }
+      } else if (responseData is String && responseData.trim().isNotEmpty) {
+        message = responseData.trim();
       }
 
       switch (statusCode) {

@@ -85,10 +85,17 @@ export const getTreasuryQuote = asyncHandler(async (req, res) => {
 });
 
 export const createTreasury = asyncHandler(async (req, res) => {
+  const companyId = req.user?.companyId || req.body?.companyId;
+  if (!companyId) {
+    throw new ApiError(400, 'Company ID is required');
+  }
   if (req.user?.companyId && req.body?.companyId && req.user.companyId !== req.body.companyId) {
     throw new ApiError(403, 'Forbidden: You do not have access to this company');
   }
-  const data = await treasuryService.createTreasury(req.body);
+  const data = await treasuryService.createTreasury({
+    ...(req.body || {}),
+    companyId,
+  });
   res.status(201).json(new ApiResponse(201, data, 'Treasury created successfully'));
 });
 

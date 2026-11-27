@@ -1,7 +1,71 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:runway_iq/core/network/api_exceptions.dart';
 import 'package:runway_iq/features/onboarding/presentation/steps/treasury_step.dart';
+import 'package:runway_iq/features/treasury/domain/models/market_quote.dart';
+import 'package:runway_iq/features/treasury/domain/models/safe_investment_recommendation.dart';
 import 'package:runway_iq/features/treasury/domain/models/treasury_investment.dart';
+import 'package:runway_iq/features/treasury/domain/models/treasury_portfolio_summary.dart';
+import 'package:runway_iq/features/treasury/domain/repositories/treasury_repository_interface.dart';
+
+class _FakeTreasuryRepository implements ITreasuryRepository {
+  TreasuryInvestment? lastCreated;
+  Exception? errorToThrow;
+
+  @override
+  Future<TreasuryInvestment> createTreasuryInvestment(
+    TreasuryInvestment investment,
+  ) async {
+    lastCreated = investment;
+    if (errorToThrow != null) throw errorToThrow!;
+    return investment;
+  }
+
+  @override
+  Future<void> deleteTreasuryInvestment(String id) async {}
+
+  @override
+  Future<List<TreasuryInvestment>> getAllTreasuryInvestments() async => [];
+
+  @override
+  Future<MarketQuote> getInvestmentQuote(String id, {bool? forceRefresh}) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<TreasuryPortfolioSummary> getPortfolioSummary(
+    String companyId, {
+    bool? forceRefresh,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<InvestmentRecommendationResponse> getSafeRecommendations({
+    String riskProfile = 'conservative',
+    int horizonMonths = 12,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<TreasuryInvestment> getTreasuryInvestmentById(String id) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<List<TreasuryInvestment>> getTreasuryInvestmentsByCompany(
+    String companyId,
+  ) async =>
+      [];
+
+  @override
+  Future<TreasuryInvestment> updateTreasuryInvestment(
+    String id,
+    TreasuryInvestment investment,
+  ) async =>
+      investment;
+}
 
 void main() {
   group('TreasuryStep Form & Market-Price Integration Tests', () {
@@ -229,6 +293,84 @@ void main() {
 
       final notesField = tester.widget<TextFormField>(find.widgetWithText(TextFormField, 'Notes / Custodian (optional)'));
       expect(notesField.controller?.text, 'Held in Charles Schwab');
+    });
+
+    testWidgets('submits non-market investment with UTC ISO date and shows success SnackBar', (tester) async {
+      final fakeRepo = _FakeTreasuryRepository();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TreasuryStep(
+            companyId: 'test-comp-1',
+            companyCurrency: 'USD',
+            treasuryRepository: fakeRepo,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Investment Name'),
+        'US Treasury 6M Bill',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Total Invested'),
+        '100',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Expected APY / Yield (optional)'),
+        '5.45',
+      );
+
+      final submitButton = find.widgetWithText(ElevatedButton, 'Add Investment');
+      await tester.ensureVisible(submitButton);
+      await tester.tap(submitButton);
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(fakeRepo.lastCreated, isNotNull);
+      expect(fakeRepo.lastCreated!.name, 'US Treasury 6M Bill');
+      expect(fakeRepo.lastCreated!.assetType, AssetType.bond);
+      expect(fakeRepo.lastCreated!.totalInvested, 100.0);
+      expect(fakeRepo.lastCreated!.interestRate, closeTo(0.0545, 0.0001));
+
+      final payload = fakeRepo.lastCreated!.toJson();
+      expect(payload['investmentDate'].toString().endsWith('Z'), isTrue);
+    });
+
+    testWidgets('displays visible error banner and SnackBar when API fails', (tester) async {
+      final fakeRepo = _FakeTreasuryRepository()
+        ..errorToThrow = ValidationException('Invalid investment date provided');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TreasuryStep(
+            companyId: 'test-comp-1',
+            companyCurrency: 'USD',
+            treasuryRepository: fakeRepo,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Investment Name'),
+        'Bad Investment',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Total Invested'),
+        '250',
+      );
+
+      final submitButton = find.widgetWithText(ElevatedButton, 'Add Investment');
+      await tester.ensureVisible(submitButton);
+      await tester.tap(submitButton);
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      // Both inline banner and SnackBar show the exact API error message
+      expect(find.byKey(const Key('add_investment_error_banner')), findsOneWidget);
+      expect(find.text('Invalid investment date provided'), findsWidgets);
     });
   });
 }
