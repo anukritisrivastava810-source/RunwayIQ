@@ -16,25 +16,22 @@ import { extractUser } from './middleware/auth.middleware.js';
 import apiRoutes from './routes/index.js';
 import { logger } from './utils/logger.js';
 import prisma from './config/prisma.js';
+import { corsOptions } from './config/cors.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
 
-// Security Middlewares
-app.use(helmet()); // Secure HTTP headers
+// Mount CORS and explicit preflight handler before all security middlewares, rate limiters, and routes
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
+
+// Security Middlewares (crossOriginResourcePolicy: false prevents Helmet from overriding CORS policy)
+app.use(helmet({ crossOriginResourcePolicy: false }));
 app.use(xss()); // Prevent XSS attacks
 app.use(hpp()); // Prevent HTTP Parameter Pollution
 app.use(compression()); // Payload compression
-
-// CORS Configuration
-const corsOptions = {
-  origin: process.env.NODE_ENV === 'production' ? process.env.FRONTEND_URL : '*',
-  methods: ['GET', 'POST', 'PUT', 'DELETE'],
-  allowedHeaders: ['Content-Type', 'Authorization']
-};
-app.use(cors(corsOptions));
 
 // Rate Limiting
 const limiter = rateLimit({
