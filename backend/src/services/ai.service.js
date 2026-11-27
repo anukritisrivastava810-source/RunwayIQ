@@ -107,8 +107,10 @@ ${treasurySummary.investmentGainLoss != null
  * @param {Array<{role:string, content:string}>} messages
  * @returns {Promise<string>} LLM reply text.
  */
-async function callLLMProvider(systemPrompt, messages) {
+async function callLLMProvider(systemPrompt, messages, options = {}) {
   const { aiProvider, aiModel, geminiApiKey, openaiApiKey, aiTimeoutMs } = env;
+  const maxTokens = options.maxTokens ?? 800;
+  const temperature = options.temperature ?? 0.4;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), aiTimeoutMs);
 
@@ -125,8 +127,8 @@ async function callLLMProvider(systemPrompt, messages) {
           { role: 'system', content: systemPrompt },
           ...messages.map(m => ({ role: m.role, content: m.content })),
         ],
-        max_tokens: 800,
-        temperature: 0.4,
+        max_tokens: maxTokens,
+        temperature,
         stream: false,
         ...(isNvidia ? { chat_template_kwargs: { enable_thinking: false } } : {}),
       };
@@ -164,7 +166,7 @@ async function callLLMProvider(systemPrompt, messages) {
     const payload = {
       system_instruction: { parts: [{ text: systemPrompt }] },
       contents,
-      generationConfig: { maxOutputTokens: 800, temperature: 0.4 },
+      generationConfig: { maxOutputTokens: maxTokens, temperature },
     };
 
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${aiModel}:generateContent?key=${geminiApiKey}`;
@@ -398,5 +400,48 @@ export class AIService {
 
     const reply = generateDeterministicInsights(context, userMessage);
     return { reply, insights, source: 'deterministic', metricsSnapshot };
+  }
+
+  /**
+   * Calls the configured LLM provider (NVIDIA NIM / OpenAI / Gemini) and extracts
+   * a parsed JSON object from the completion. Throws if unconfigured, timed out,
+   * or non-JSON.
+   */
+  async generateStructuredJson({ systemPrompt, userPrompt, maxTokens = 900, temperature = 0.2 }) {
+    const hasLlmKey = (env.aiProvider === 'gemini' && env.geminiApiKey) ||
+                      (env.aiProvider === 'openai' && env.openaiApiKey);
+
+    if (!hasLlmKey) {
+      throw new ApiError(502, 'LLM API key not configured');
+    }
+
+    const raw = await callLLMProvider(
+      systemPrompt,
+      [{ role: 'user', content: userPrompt }],
+      { maxTokens, temperature },
+    );
+
+    if (!raw || !raw.trim()) {
+      throw new ApiError(502, 'LLM returned empty completion');
+    }
+
+    // Strip optional markdown ```json fences and isolate JSON object
+    const cleaned = raw
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
+      throw new ApiError(502, 'LLM did not return valid JSON object');
+    }
+
+    try {
+      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+    } catch (err) {
+      throw new ApiError(502, `Failed to parse LLM JSON output: ${err.message}`);
+    }
   }
 }

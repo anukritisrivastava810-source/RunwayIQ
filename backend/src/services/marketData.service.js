@@ -2,6 +2,93 @@ import { ApiError } from '../utils/ApiError.js';
 import { logger } from '../utils/logger.js';
 import { CONSTANTS } from '../config/constants.js';
 import { env } from '../config/env.js';
+import { cacheService } from './cache.service.js';
+
+const SAFE_SCREENER_CACHE_KEY = 'treasury:safe_investment_screener:v1';
+const SAFE_SCREENER_TTL_SECONDS = 20 * 60; // 20 minutes to respect Twelve Data 8 calls/min limit
+
+export const CURATED_SAFE_BASKET = [
+  {
+    ticker: 'SGOV',
+    name: 'iShares 0-3 Month Treasury Bond ETF',
+    assetType: 'ETF',
+    riskTier: 'ultra_safe',
+    currency: 'USD',
+    fallbackPrice: 100.42,
+    fallback1yReturnPercent: 5.15,
+    fallbackYieldPercent: 5.10,
+  },
+  {
+    ticker: 'BIL',
+    name: 'SPDR Bloomberg 1-3 Month T-Bill ETF',
+    assetType: 'ETF',
+    riskTier: 'ultra_safe',
+    currency: 'USD',
+    fallbackPrice: 91.55,
+    fallback1yReturnPercent: 5.05,
+    fallbackYieldPercent: 5.02,
+  },
+  {
+    ticker: 'BND',
+    name: 'Vanguard Total Bond Market ETF',
+    assetType: 'ETF',
+    riskTier: 'conservative',
+    currency: 'USD',
+    fallbackPrice: 72.80,
+    fallback1yReturnPercent: 4.85,
+    fallbackYieldPercent: 4.25,
+  },
+  {
+    ticker: 'VOO',
+    name: 'Vanguard S&P 500 ETF',
+    assetType: 'ETF',
+    riskTier: 'conservative',
+    currency: 'USD',
+    fallbackPrice: 515.20,
+    fallback1yReturnPercent: 18.40,
+    fallbackYieldPercent: 1.32,
+  },
+  {
+    ticker: 'SCHD',
+    name: 'Schwab U.S. Dividend Equity ETF',
+    assetType: 'ETF',
+    riskTier: 'conservative',
+    currency: 'USD',
+    fallbackPrice: 82.40,
+    fallback1yReturnPercent: 11.20,
+    fallbackYieldPercent: 3.45,
+  },
+  {
+    ticker: 'MSFT',
+    name: 'Microsoft Corporation',
+    assetType: 'STOCK',
+    riskTier: 'balanced',
+    currency: 'USD',
+    fallbackPrice: 428.50,
+    fallback1yReturnPercent: 19.80,
+    fallbackYieldPercent: 0.72,
+  },
+  {
+    ticker: 'AAPL',
+    name: 'Apple Inc.',
+    assetType: 'STOCK',
+    riskTier: 'balanced',
+    currency: 'USD',
+    fallbackPrice: 229.10,
+    fallback1yReturnPercent: 16.50,
+    fallbackYieldPercent: 0.45,
+  },
+  {
+    ticker: 'BRK.B',
+    name: 'Berkshire Hathaway Inc. Class B',
+    assetType: 'STOCK',
+    riskTier: 'balanced',
+    currency: 'USD',
+    fallbackPrice: 462.30,
+    fallback1yReturnPercent: 15.90,
+    fallbackYieldPercent: 0.0,
+  },
+];
 
 export class MarketDataService {
   /**
@@ -462,6 +549,146 @@ export class MarketDataService {
 
     this.pendingRequests.set(cacheKey, fetchPromise);
     return await fetchPromise;
+  }
+
+  /**
+   * Parses trailing 1-year return % from Twelve Data batch /time_series payload.
+   * @private
+   */
+  _extractSeriesReturnPercent(seriesEntry) {
+    const values = seriesEntry?.values;
+    if (!Array.isArray(values) || values.length < 2) return null;
+    const latestClose = Number(values[0]?.close);
+    const oldestClose = Number(values[values.length - 1]?.close);
+    if (!Number.isFinite(latestClose) || !Number.isFinite(oldestClose) || oldestClose <= 0) {
+      return null;
+    }
+    return Math.round(((latestClose - oldestClose) / oldestClose) * 10000) / 100;
+  }
+
+  /**
+   * Fetches live quotes & 1-year trailing performance for the curated 8-asset
+   * safe treasury basket using Twelve Data batch endpoints (2 API calls total)
+   * cached for 20 minutes in CacheService, with realistic reference fallbacks
+   * when API keys are absent or rate-limited.
+   */
+  async getSafeInvestmentCandidates(options = {}) {
+    const { forceRefresh = false } = options;
+
+    if (!forceRefresh) {
+      const cachedSnapshot = await cacheService.get(SAFE_SCREENER_CACHE_KEY);
+      if (cachedSnapshot) {
+        return {
+          ...cachedSnapshot,
+          cached: true,
+          cacheStatus: 'HIT',
+        };
+      }
+    }
+
+    if (this.pendingRequests.has(SAFE_SCREENER_CACHE_KEY)) {
+      return await this.pendingRequests.get(SAFE_SCREENER_CACHE_KEY);
+    }
+
+    const fetchScreenerPromise = (async () => {
+      const symbols = CURATED_SAFE_BASKET.map(item => item.ticker).join(',');
+      let quoteMap = {};
+      let seriesMap = {};
+      let hasLiveQuotes = false;
+      let fallbackReason = null;
+
+      if (!this.apiKey) {
+        fallbackReason = 'Twelve Data API key not configured';
+      } else {
+        try {
+          const quoteUrl = `${this.baseUrl}/quote?symbol=${encodeURIComponent(symbols)}&apikey=${this.apiKey}`;
+          const seriesUrl = `${this.baseUrl}/time_series?symbol=${encodeURIComponent(symbols)}&interval=1month&outputsize=13&apikey=${this.apiKey}`;
+
+          const [quoteResult, seriesResult] = await Promise.allSettled([
+            this._requestProviderJson(quoteUrl, symbols),
+            this._requestProviderJson(seriesUrl, symbols),
+          ]);
+
+          if (quoteResult.status === 'fulfilled' && quoteResult.value && typeof quoteResult.value === 'object') {
+            quoteMap = quoteResult.value;
+            hasLiveQuotes = true;
+          } else if (quoteResult.status === 'rejected') {
+            fallbackReason = quoteResult.reason?.message || 'Market quote batch failed';
+            logger.warn(`Safe screener /quote fallback triggered: ${fallbackReason}`);
+          }
+
+          if (seriesResult.status === 'fulfilled' && seriesResult.value && typeof seriesResult.value === 'object') {
+            seriesMap = seriesResult.value;
+          } else if (seriesResult.status === 'rejected') {
+            logger.warn(`Safe screener /time_series fallback: ${seriesResult.reason?.message}`);
+          }
+        } catch (err) {
+          fallbackReason = err?.message || 'Market screener request failed';
+          logger.warn(`Safe screener fallback triggered: ${fallbackReason}`);
+        }
+      }
+
+      const retrievedAt = new Date().toISOString();
+      const candidates = CURATED_SAFE_BASKET.map(item => {
+        const rawQuote = quoteMap[item.ticker];
+        const parsedQuotePrice = Number(rawQuote?.close ?? rawQuote?.price);
+        const isLiveQuote =
+          hasLiveQuotes &&
+          rawQuote &&
+          rawQuote.status !== 'error' &&
+          Number.isFinite(parsedQuotePrice) &&
+          parsedQuotePrice > 0;
+
+        const livePrice = isLiveQuote
+          ? Math.round(parsedQuotePrice * 100) / 100
+          : item.fallbackPrice;
+
+        const rawSeries = seriesMap[item.ticker];
+        const seriesPriceReturn = this._extractSeriesReturnPercent(rawSeries);
+        // Ultra-safe T-bill ETFs distribute returns via monthly dividend yield while price hugs par (~$100),
+        // so combine price return with reference T-bill yield if price-only series is near zero.
+        let trailing1yReturnPercent;
+        if (seriesPriceReturn !== null) {
+          trailing1yReturnPercent =
+            item.riskTier === 'ultra_safe'
+              ? Math.round((seriesPriceReturn + item.fallbackYieldPercent) * 100) / 100
+              : Math.round((seriesPriceReturn + (item.fallbackYieldPercent || 0)) * 100) / 100;
+        } else {
+          trailing1yReturnPercent = item.fallback1yReturnPercent;
+        }
+
+        return {
+          ticker: item.ticker,
+          name: item.name,
+          assetType: item.assetType,
+          riskTier: item.riskTier,
+          currency: rawQuote?.currency || item.currency,
+          livePrice,
+          trailing1yReturnPercent,
+          estimatedYieldPercent: item.fallbackYieldPercent,
+          isLiveQuote,
+        };
+      });
+
+      const anyLive = candidates.some(c => c.isLiveQuote);
+      const snapshot = {
+        candidates,
+        source: anyLive ? 'LIVE' : 'REFERENCE_FALLBACK',
+        isFallback: !anyLive,
+        ...(fallbackReason && !anyLive ? { fallbackReason } : {}),
+        retrievedAt,
+        cached: false,
+        cacheStatus: 'MISS',
+      };
+
+      await cacheService.set(SAFE_SCREENER_CACHE_KEY, snapshot, SAFE_SCREENER_TTL_SECONDS);
+      return snapshot;
+    })().finally(() => {
+      this.pendingRequests.delete(SAFE_SCREENER_CACHE_KEY);
+    });
+
+    this.pendingRequests.set(SAFE_SCREENER_CACHE_KEY, fetchScreenerPromise);
+    return await fetchScreenerPromise;
   }
 }
 

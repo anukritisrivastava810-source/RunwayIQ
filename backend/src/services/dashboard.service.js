@@ -63,11 +63,25 @@ export class DashboardService {
     const departmentPayrollBreakdown = Array.isArray(deptBreakdown) ? deptBreakdown : [];
     const expenseCategoryBreakdown = Array.isArray(expBreakdown) ? expBreakdown : [];
 
-    const baselineCash = Number(baseline?.calculatedAvailableCash ?? baseline?.currentCash ?? 0);
+    const deptPayrollTotal = departmentPayrollBreakdown.reduce(
+      (sum, d) => sum + Number(d.monthlyPayroll || 0),
+      0
+    );
+    const baselinePayroll = Number(baseline?.monthlyPayroll || 0);
+    const monthlyPayroll = Math.max(
+      Number(payroll?.monthlyPayroll || 0),
+      baselinePayroll + deptPayrollTotal
+    );
+    const totalEmployees = Math.max(
+      Number(payroll?.employeeCount || 0),
+      departmentPayrollBreakdown.reduce((sum, d) => sum + (Number(d.employeeCount) || 0), 0)
+    );
+
+    const baselineCash = Number(baseline?.calculatedAvailableCash || baseline?.currentCash || 0);
     const cash = baselineCash + funding.totalFundingRaised - expenses.totalExpenses;
     const effectiveMonthlyExpenses = expenses.effectiveMonthlyExpenses ?? expenses.currentMonthExpenses;
     const monthlyRevenue = Number(baseline?.monthlyRevenue || 0);
-    const grossMonthlyBurn = payroll.monthlyPayroll + effectiveMonthlyExpenses;
+    const grossMonthlyBurn = monthlyPayroll + effectiveMonthlyExpenses;
     const burnRate = Math.max(0, grossMonthlyBurn - monthlyRevenue);
     const runway = burnRate > 0 ? (cash <= 0 ? 0 : cash / burnRate) : Infinity;
 
@@ -79,7 +93,7 @@ export class DashboardService {
       availableCash: cash,
       totalFundingRaised: funding.totalFundingRaised,
       totalRaised: funding.totalFundingRaised,
-      monthlyPayroll: payroll.monthlyPayroll,
+      monthlyPayroll,
       monthlyExpenses: effectiveMonthlyExpenses,
       monthlyRevenue,
       grossMonthlyBurn,
@@ -87,7 +101,7 @@ export class DashboardService {
       monthlyBurn: burnRate,
       remainingRunwayMonths: computedRunway,
       runwayMonths: computedRunway,
-      totalEmployees: payroll.employeeCount,
+      totalEmployees,
       departmentCount: departmentPayrollBreakdown.filter(d => d.department !== 'Unassigned').length,
       totalInvestors: 0,  // This could be fetched from Investor service
       portfolioValue: treasurySummary.portfolioValue || 0,

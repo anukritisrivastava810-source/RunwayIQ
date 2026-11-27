@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { getExpenses, getExpensesByCompanyId, getExpenseById, createExpense, updateExpense, deleteExpense } from '../controllers/expense.controller.js';
-// import { authenticateUser } from '../middleware/auth.middleware.js';
+import { extractUser } from '../middleware/auth.middleware.js';
 
 const router = Router();
 
-// router.use(authenticateUser);
+// Automatically populate req.user if a Bearer token is present
+router.use(extractUser);
 
 router.get('/', getExpenses);
 router.get('/company/:companyId', getExpensesByCompanyId);

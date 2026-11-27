@@ -39,6 +39,22 @@ export const getTreasurySummaryByCompanyId = asyncHandler(async (req, res) => {
   res.status(200).json(new ApiResponse(200, data, 'Treasury portfolio summary retrieved successfully'));
 });
 
+export const getSafeInvestmentRecommendations = asyncHandler(async (req, res) => {
+  const companyId = req.user?.companyId;
+  if (!companyId) {
+    throw new ApiError(403, 'Company context not found in session');
+  }
+  if (req.query?.companyId && req.query.companyId !== companyId) {
+    throw new ApiError(403, 'Forbidden: You do not have access to this company');
+  }
+  const { riskProfile = 'conservative', horizonMonths = '12' } = req.query;
+  const data = await treasuryService.getSafeInvestmentRecommendations(companyId, {
+    riskProfile,
+    horizonMonths: Number(horizonMonths),
+  });
+  res.status(200).json(new ApiResponse(200, data, 'Safe investment recommendations generated successfully'));
+});
+
 export const getTreasuryById = asyncHandler(async (req, res) => {
   const data = await treasuryService.getTreasuryById(req.params.id);
   if (!data) {

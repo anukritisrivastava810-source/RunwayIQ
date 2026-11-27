@@ -3,6 +3,7 @@ import {
   getTreasurys,
   getTreasurysByCompanyId,
   getTreasurySummaryByCompanyId,
+  getSafeInvestmentRecommendations,
   getTreasuryById,
   getTreasuryQuote,
   createTreasury,
@@ -14,6 +15,7 @@ import { authenticateUser, extractUser } from '../middleware/auth.middleware.js'
 const router = Router();
 
 router.get('/', getTreasurys);
+router.get('/recommendations', authenticateUser, getSafeInvestmentRecommendations);
 router.get('/company/:companyId/summary', extractUser, getTreasurySummaryByCompanyId);
 router.get('/company/:companyId', getTreasurysByCompanyId);
 

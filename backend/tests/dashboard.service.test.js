@@ -379,5 +379,62 @@ describe('Dashboard Service', () => {
         global.fetch = originalFetch;
       }
     });
+
+    it('calculates runway correctly (100.0 mos) when cash is $1,000 and employee payroll is $10/mo', async () => {
+      // Available cash = 1000 from baseline
+      prisma.companyFinancialBaseline.findUnique.mockResolvedValue({
+        companyId: 'comp-1000',
+        currentCash: 1000,
+        calculatedAvailableCash: 1000,
+        monthlyRevenue: 0,
+        monthlyExpenses: 0,
+        monthlyPayroll: 0,
+      });
+
+      // No recorded expenses
+      prisma.expense.aggregate.mockResolvedValue({
+        _sum: { amount: 0 },
+        _avg: { amount: 0 },
+        _max: { amount: 0 },
+        _min: { amount: 0 },
+      });
+
+      // Active employee with $120/yr salary ($10/mo) in Engineering department
+      prisma.employee.aggregate.mockResolvedValueOnce({
+        _sum: { annualSalary: 120 },
+        _max: { annualSalary: 120 },
+        _min: { annualSalary: 120 },
+        _avg: { annualSalary: 120 },
+        _count: { id: 1 },
+      });
+      prisma.employee.findMany.mockResolvedValueOnce([
+        {
+          id: 'emp-1',
+          annualSalary: 120,
+          department: { name: 'Engineering' },
+        },
+      ]);
+
+      // No funding rounds
+      prisma.fundingRound.aggregate.mockResolvedValueOnce({
+        _sum: { amountRaised: 0, equityPercent: 0 },
+        _avg: { amountRaised: 0 },
+        _max: { amountRaised: 0 },
+      });
+      prisma.fundingRound.findFirst.mockResolvedValueOnce(null);
+
+      // No treasury investments
+      prisma.treasuryInvestment.findMany.mockResolvedValueOnce([]);
+
+      const data = await dashboardService.getDashboard('comp-1000');
+
+      expect(data.availableCash).toBe(1000);
+      expect(data.monthlyPayroll).toBe(10);
+      expect(data.monthlyExpenses).toBe(0);
+      expect(data.monthlyBurn).toBe(10);
+      expect(data.runwayMonths).toBe(100);
+      expect(data.remainingRunwayMonths).toBe(100);
+      expect(data.totalEmployees).toBe(1);
+    });
   });
 });

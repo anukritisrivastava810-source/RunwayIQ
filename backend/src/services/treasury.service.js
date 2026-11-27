@@ -1,15 +1,28 @@
 import { TreasuryRepository } from '../repositories/treasury.repository.js';
 import { marketDataService } from './marketData.service.js';
+import { AIService } from './ai.service.js';
+import { DashboardService } from './dashboard.service.js';
 import { ApiError } from '../utils/ApiError.js';
 import { CONSTANTS } from '../config/constants.js';
 import prisma from '../config/prisma.js';
 
 const defaultRepository = new TreasuryRepository();
+const VALID_RISK_PROFILES = ['ultra_safe', 'conservative', 'balanced'];
+const VALID_HORIZONS = [3, 6, 12];
+const RECOMMENDATION_DISCLAIMER =
+  'For educational and treasury planning purposes only. Not licensed financial, tax, or investment advice. Market prices may be delayed/cached and historical performance does not guarantee future returns.';
 
 export class TreasuryService {
-  constructor(marketData = marketDataService, repository = defaultRepository) {
+  constructor(
+    marketData = marketDataService,
+    repository = defaultRepository,
+    aiService = new AIService(),
+    dashboardService = new DashboardService(),
+  ) {
     this.marketDataService = marketData;
     this.repository = repository;
+    this.aiService = aiService;
+    this.dashboardService = dashboardService;
   }
 
   async createTreasury(data) {
@@ -456,6 +469,365 @@ export class TreasuryService {
       hasUnconvertedHoldings: unconvertedHoldings.length > 0,
       unconvertedHoldings,
       holdings,
+    };
+  }
+
+  /**
+   * Builds deterministic risk-tier allocation templates grounded in live/reference market candidates.
+   * @private
+   */
+  _buildDeterministicAllocation(candidates, effectiveRiskProfile, investableSurplus, horizonMonths) {
+    const templateWeights = {
+      ultra_safe: { SGOV: 60, BIL: 40 },
+      conservative: { SGOV: 50, BND: 25, SCHD: 15, VOO: 10 },
+      balanced: { SGOV: 25, BND: 20, VOO: 25, SCHD: 15, MSFT: 8, AAPL: 7 },
+    }[effectiveRiskProfile] || { SGOV: 60, BIL: 40 };
+
+    const candidateByTicker = Object.fromEntries(candidates.map(c => [c.ticker, c]));
+    const selectedEntries = Object.entries(templateWeights).filter(([t]) => candidateByTicker[t]);
+
+    const recommendations = selectedEntries.map(([ticker, pct], idx) => {
+      const c = candidateByTicker[ticker];
+      const allocatedAmount = this._round2((investableSurplus * pct) / 100);
+      const estimatedUnits = c.livePrice > 0 && allocatedAmount > 0
+        ? Number((allocatedAmount / c.livePrice).toFixed(4))
+        : 0;
+
+      const reasonMap = {
+        ultra_safe: `Short-duration U.S. T-Bills (${c.estimatedYieldPercent.toFixed(2)}% yield) keep principal near par ($${c.livePrice.toFixed(2)}) with daily liquidity.`,
+        conservative: c.riskTier === 'ultra_safe'
+          ? `Core Treasury liquidity anchor yielding ~${c.estimatedYieldPercent.toFixed(2)}% to protect operating cash.`
+          : `Diversified ${c.assetType} (${c.trailing1yReturnPercent.toFixed(1)}% 1Y trailing return) adding steady income & inflation protection.`,
+        balanced: c.riskTier === 'ultra_safe'
+          ? `Liquid Treasury buffer (${c.estimatedYieldPercent.toFixed(2)}% yield) balancing equity volatility.`
+          : `${c.name} (${c.trailing1yReturnPercent.toFixed(1)}% 1Y return at $${c.livePrice.toFixed(2)}) for measured long-term capital appreciation.`,
+      };
+
+      return {
+        ticker: c.ticker,
+        name: c.name,
+        assetType: c.assetType,
+        riskTier: c.riskTier,
+        currency: c.currency || 'USD',
+        livePrice: c.livePrice,
+        trailing1yReturnPercent: c.trailing1yReturnPercent,
+        estimatedYieldPercent: c.estimatedYieldPercent,
+        allocationPercent: pct,
+        allocatedAmount,
+        estimatedUnits,
+        rationale: reasonMap[effectiveRiskProfile] || reasonMap.conservative,
+        isLiveQuote: Boolean(c.isLiveQuote),
+        _idx: idx,
+      };
+    });
+
+    // Ensure rounding remainder aligns exactly with investableSurplus
+    if (investableSurplus > 0 && recommendations.length > 0) {
+      const currentTotal = recommendations.reduce((sum, r) => sum + r.allocatedAmount, 0);
+      const diff = this._round2(investableSurplus - currentTotal);
+      if (diff !== 0) {
+        recommendations[0].allocatedAmount = this._round2(recommendations[0].allocatedAmount + diff);
+        recommendations[0].estimatedUnits = recommendations[0].livePrice > 0
+          ? Number((recommendations[0].allocatedAmount / recommendations[0].livePrice).toFixed(4))
+          : 0;
+      }
+    }
+
+    const cleanRecs = recommendations.map(({ _idx, ...rest }) => rest);
+
+    // Weighted annualized rates grounded in candidate yields + trailing returns
+    const annualizedYieldPercent = this._round2(
+      cleanRecs.reduce((sum, r) => sum + ((r.estimatedYieldPercent * r.allocationPercent) / 100), 0),
+    );
+    const weightedReturnPercent = cleanRecs.reduce(
+      (sum, r) => sum + ((Math.max(0, Math.min(25, r.trailing1yReturnPercent)) * r.allocationPercent) / 100),
+      0,
+    );
+    const conservativeAnnualized = this._round2(
+      Math.max(annualizedYieldPercent * 0.85, effectiveRiskProfile === 'ultra_safe' ? annualizedYieldPercent * 0.9 : weightedReturnPercent * 0.45),
+    );
+    const expectedAnnualized = this._round2(
+      Math.max(annualizedYieldPercent, weightedReturnPercent * 0.72),
+    );
+    const horizonFraction = horizonMonths / 12;
+
+    const projection = {
+      investableSurplus,
+      horizonMonths,
+      annualizedYieldPercent,
+      conservativeAnnualizedPercent: conservativeAnnualized,
+      expectedAnnualizedPercent: expectedAnnualized,
+      conservativeReturn: this._round2(investableSurplus * (conservativeAnnualized / 100) * horizonFraction),
+      expectedReturn: this._round2(investableSurplus * (expectedAnnualized / 100) * horizonFraction),
+    };
+
+    const summaryRationale = investableSurplus <= 0
+      ? 'Your available cash is fully allocated to protecting 6 months of operating runway. Build cash above the reserve threshold before investing.'
+      : `Allocated $${investableSurplus.toLocaleString('en-US')} of surplus cash across ${cleanRecs.length} liquid ${effectiveRiskProfile.replace('_', '-')} instruments over a ${horizonMonths}-month horizon.`;
+
+    return { recommendations: cleanRecs, projection, summaryRationale };
+  }
+
+  /**
+   * Normalizes & validates LLM allocation JSON strictly against curated basket and runway guardrails.
+   * Returns null if output is invalid so caller falls back to deterministic calculation.
+   * @private
+   */
+  _validateLlmRecommendationOutput(llmJson, candidates, effectiveRiskProfile, investableSurplus, horizonMonths) {
+    if (!llmJson || !Array.isArray(llmJson.allocations) || llmJson.allocations.length === 0) {
+      return null;
+    }
+
+    const allowedCandidates = effectiveRiskProfile === 'ultra_safe'
+      ? candidates.filter(c => c.riskTier === 'ultra_safe')
+      : candidates;
+    const candidateByTicker = Object.fromEntries(allowedCandidates.map(c => [c.ticker, c]));
+
+    const filtered = [];
+    const seen = new Set();
+    for (const item of llmJson.allocations) {
+      const ticker = String(item?.ticker || '').trim().toUpperCase();
+      const candidate = candidateByTicker[ticker];
+      const pct = Number(item?.allocationPercent);
+      if (!candidate || seen.has(ticker) || !Number.isFinite(pct) || pct <= 0) {
+        continue;
+      }
+      seen.add(ticker);
+      filtered.push({ candidate, rawPct: pct, rationale: String(item?.rationale || '').trim() });
+    }
+
+    if (filtered.length === 0) return null;
+
+    const rawSum = filtered.reduce((s, f) => s + f.rawPct, 0);
+    if (rawSum <= 0) return null;
+
+    const recommendations = filtered.map((f, idx) => {
+      const pct = this._round2((f.rawPct / rawSum) * 100);
+      return {
+        ticker: f.candidate.ticker,
+        name: f.candidate.name,
+        assetType: f.candidate.assetType,
+        riskTier: f.candidate.riskTier,
+        currency: f.candidate.currency || 'USD',
+        livePrice: f.candidate.livePrice,
+        trailing1yReturnPercent: f.candidate.trailing1yReturnPercent,
+        estimatedYieldPercent: f.candidate.estimatedYieldPercent,
+        allocationPercent: pct,
+        allocatedAmount: 0,
+        estimatedUnits: 0,
+        rationale: f.rationale || `${f.candidate.name} (${f.candidate.trailing1yReturnPercent}% 1Y return) sized for ${effectiveRiskProfile.replace('_', '-')} treasury balance.`,
+        isLiveQuote: Boolean(f.candidate.isLiveQuote),
+        _idx: idx,
+      };
+    });
+
+    // Fix allocationPercent sum drift to exactly 100.00
+    const pctSum = recommendations.reduce((s, r) => s + r.allocationPercent, 0);
+    const pctDiff = this._round2(100 - pctSum);
+    if (pctDiff !== 0) {
+      recommendations[0].allocationPercent = this._round2(recommendations[0].allocationPercent + pctDiff);
+    }
+
+    let runningAmount = 0;
+    for (let i = 0; i < recommendations.length; i++) {
+      const r = recommendations[i];
+      if (i === recommendations.length - 1 && investableSurplus > 0) {
+        r.allocatedAmount = this._round2(Math.max(0, investableSurplus - runningAmount));
+      } else {
+        r.allocatedAmount = this._round2((investableSurplus * r.allocationPercent) / 100);
+        runningAmount = this._round2(runningAmount + r.allocatedAmount);
+      }
+      r.estimatedUnits = r.livePrice > 0 && r.allocatedAmount > 0
+        ? Number((r.allocatedAmount / r.livePrice).toFixed(4))
+        : 0;
+    }
+
+    const cleanRecs = recommendations.map(({ _idx, ...rest }) => rest);
+
+    const deterministicRef = this._buildDeterministicAllocation(
+      candidates,
+      effectiveRiskProfile,
+      investableSurplus,
+      horizonMonths,
+    );
+
+    const llmAnnualizedYield = Number(llmJson.annualizedYieldPercent);
+    const annualizedYieldPercent = Number.isFinite(llmAnnualizedYield) && llmAnnualizedYield >= 0 && llmAnnualizedYield <= 25
+      ? this._round2(llmAnnualizedYield)
+      : deterministicRef.projection.annualizedYieldPercent;
+
+    const horizonFraction = horizonMonths / 12;
+    const llmConservativeAnnual = Number(llmJson.conservativeAnnualizedPercent);
+    const llmExpectedAnnual = Number(llmJson.expectedAnnualizedPercent);
+    const conservativeAnnualizedPercent = Number.isFinite(llmConservativeAnnual) && llmConservativeAnnual >= 0 && llmConservativeAnnual <= 30
+      ? this._round2(llmConservativeAnnual)
+      : deterministicRef.projection.conservativeAnnualizedPercent;
+    const expectedAnnualizedPercent = Number.isFinite(llmExpectedAnnual) && llmExpectedAnnual >= conservativeAnnualizedPercent && llmExpectedAnnual <= 35
+      ? this._round2(llmExpectedAnnual)
+      : Math.max(conservativeAnnualizedPercent, deterministicRef.projection.expectedAnnualizedPercent);
+
+    return {
+      recommendations: cleanRecs,
+      projection: {
+        investableSurplus,
+        horizonMonths,
+        annualizedYieldPercent,
+        conservativeAnnualizedPercent,
+        expectedAnnualizedPercent,
+        conservativeReturn: this._round2(investableSurplus * (conservativeAnnualizedPercent / 100) * horizonFraction),
+        expectedReturn: this._round2(investableSurplus * (expectedAnnualizedPercent / 100) * horizonFraction),
+      },
+      summaryRationale: String(llmJson.summaryRationale || '').trim() || deterministicRef.summaryRationale,
+    };
+  }
+
+  /**
+   * Computes Safe Treasury & Stock/ETF Investment Recommendations combining
+   * company runway safety guardrails (6-month operating cash reserve), live/cached
+   * Twelve Data screener metrics, and NVIDIA NIM / configured LLM allocations.
+   */
+  async getSafeInvestmentRecommendations(companyId, { riskProfile = 'conservative', horizonMonths = 12 } = {}) {
+    const requestedRiskProfile = String(riskProfile || 'conservative').trim().toLowerCase();
+    if (!VALID_RISK_PROFILES.includes(requestedRiskProfile)) {
+      throw new ApiError(400, `Invalid riskProfile '${riskProfile}'. Must be one of: ${VALID_RISK_PROFILES.join(', ')}`);
+    }
+
+    const parsedHorizon = Number(horizonMonths);
+    if (!VALID_HORIZONS.includes(parsedHorizon)) {
+      throw new ApiError(400, `Invalid horizonMonths '${horizonMonths}'. Must be one of: ${VALID_HORIZONS.join(', ')}`);
+    }
+
+    const [dashboard, screener] = await Promise.all([
+      this.dashboardService.getDashboard(companyId),
+      this.marketDataService.getSafeInvestmentCandidates(),
+    ]);
+
+    const availableCash = Math.max(0, Number(dashboard.availableCash ?? 0));
+    const monthlyBurn = Math.max(0, Number(dashboard.monthlyBurn ?? 0));
+    const runwayMonths = dashboard.runwayMonths ?? null;
+    const baseCurrency = dashboard.treasurySummary?.baseCurrency ||
+      (await this._getCompanyBaseCurrency(companyId)) ||
+      'USD';
+
+    const protectedReserve = this._round2(monthlyBurn * 6);
+    const investableSurplus = this._round2(Math.max(0, availableCash - protectedReserve));
+    const guardrailTriggered = runwayMonths !== null && runwayMonths < 6;
+    const effectiveRiskProfile = guardrailTriggered ? 'ultra_safe' : requestedRiskProfile;
+
+    let guardrailReason = null;
+    if (guardrailTriggered) {
+      guardrailReason = `Runway is ${runwayMonths} months (< 6 months). Allocations are restricted to Ultra-Safe Treasury bills to protect operating liquidity.`;
+    } else if (investableSurplus <= 0) {
+      guardrailReason = 'Available cash does not exceed the 6-month operating reserve. Keep 100% of cash liquid before allocating to investments.';
+    }
+
+    const candidates = screener?.candidates || [];
+    let allocationResult = null;
+    let analysisSource = 'deterministic';
+
+    if (investableSurplus > 0 && candidates.length > 0) {
+      const allowedCandidates = effectiveRiskProfile === 'ultra_safe'
+        ? candidates.filter(c => c.riskTier === 'ultra_safe')
+        : candidates;
+
+      const systemPrompt = `You are a conservative startup treasury allocation engine for RunwayIQ.
+Return ONLY valid JSON matching this exact schema (no markdown, no prose outside JSON):
+{
+  "allocations": [
+    { "ticker": "SGOV", "allocationPercent": 50, "rationale": "Short 1-sentence reason grounded in price/yield" }
+  ],
+  "annualizedYieldPercent": 4.2,
+  "conservativeAnnualizedPercent": 3.5,
+  "expectedAnnualizedPercent": 7.5,
+  "summaryRationale": "Concise 1-2 sentence portfolio rationale"
+}
+Rules:
+- ONLY use tickers from the provided candidate list.
+- allocationPercent values MUST sum to 100.
+- Respect effectiveRiskProfile strictly (${effectiveRiskProfile}). If ultra_safe, ONLY pick ultra_safe tier tickers.`;
+
+      const userPrompt = JSON.stringify({
+        baseCurrency,
+        investableSurplus,
+        availableCash,
+        monthlyBurn,
+        runwayMonths,
+        effectiveRiskProfile,
+        horizonMonths: parsedHorizon,
+        candidates: allowedCandidates.map(c => ({
+          ticker: c.ticker,
+          name: c.name,
+          assetType: c.assetType,
+          riskTier: c.riskTier,
+          livePrice: c.livePrice,
+          trailing1yReturnPercent: c.trailing1yReturnPercent,
+          estimatedYieldPercent: c.estimatedYieldPercent,
+        })),
+      });
+
+      try {
+        const llmJson = await this.aiService.generateStructuredJson({
+          systemPrompt,
+          userPrompt,
+          maxTokens: 700,
+          temperature: 0.2,
+        });
+        const validated = this._validateLlmRecommendationOutput(
+          llmJson,
+          candidates,
+          effectiveRiskProfile,
+          investableSurplus,
+          parsedHorizon,
+        );
+        if (validated) {
+          allocationResult = validated;
+          analysisSource = 'llm';
+        }
+      } catch (_) {
+        // Fall through seamlessly to deterministic engine
+      }
+    }
+
+    if (!allocationResult) {
+      allocationResult = this._buildDeterministicAllocation(
+        candidates,
+        effectiveRiskProfile,
+        investableSurplus,
+        parsedHorizon,
+      );
+      analysisSource = 'deterministic';
+    }
+
+    const marketDataSource = screener?.source || 'REFERENCE_FALLBACK';
+    const isLiveMarket = marketDataSource === 'LIVE';
+    const sourceLabel = analysisSource === 'llm'
+      ? (isLiveMarket ? 'Live Market + AI' : 'Market + AI')
+      : 'Market + Analytical Engine';
+
+    return {
+      companyId,
+      baseCurrency,
+      requestedRiskProfile,
+      effectiveRiskProfile,
+      horizonMonths: parsedHorizon,
+      guardrail: {
+        availableCash,
+        monthlyBurn,
+        runwayMonths,
+        reserveMonths: 6,
+        protectedReserve,
+        investableSurplus,
+        guardrailTriggered,
+        ...(guardrailReason ? { guardrailReason } : {}),
+      },
+      projection: allocationResult.projection,
+      recommendations: allocationResult.recommendations,
+      summaryRationale: allocationResult.summaryRationale,
+      analysisSource,
+      marketDataSource,
+      sourceLabel,
+      disclaimer: RECOMMENDATION_DISCLAIMER,
+      retrievedAt: screener?.retrievedAt || new Date().toISOString(),
     };
   }
 }

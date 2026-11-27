@@ -2,10 +2,35 @@ import { ExpenseRepository } from '../repositories/expense.repository.js';
 
 const repository = new ExpenseRepository();
 
+const ALLOWED_FIELDS = [
+  'companyId',
+  'departmentId',
+  'title',
+  'description',
+  'category',
+  'amount',
+  'currency',
+  'recurrence',
+  'expenseDate',
+  'receiptUrl',
+  'vendor',
+  'isPaid',
+];
+
+function sanitizeExpenseData(data) {
+  const clean = {};
+  for (const key of ALLOWED_FIELDS) {
+    if (data[key] !== undefined) {
+      clean[key] = data[key];
+    }
+  }
+  return clean;
+}
+
 export class ExpenseService {
   async createExpense(data) {
-    // TODO: Add business logic here
-    return await repository.create(data);
+    const cleanData = sanitizeExpenseData(data);
+    return await repository.create(cleanData);
   }
 
   async getExpenseById(id) {
@@ -17,8 +42,9 @@ export class ExpenseService {
   }
 
   async updateExpense(id, data) {
-    const updateData = { ...data };
+    const updateData = sanitizeExpenseData(data);
     delete updateData.id;
+    delete updateData.companyId;
     return await repository.update(id, updateData);
   }
 

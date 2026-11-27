@@ -53,14 +53,14 @@ export class AnalyticsService {
     ]);
     const baselinePayroll = Number(baseline?.monthlyPayroll || 0);
 
-    const annualTotal = Number(result._sum.annualSalary || 0);
+    const annualTotal = Number(result?._sum?.annualSalary || 0);
     return {
       monthlyPayroll: baselinePayroll + (annualTotal / 12),
       annualPayroll: annualTotal + (baselinePayroll * 12),
-      highestSalary: Number(result._max.annualSalary || 0),
-      lowestSalary: Number(result._min.annualSalary || 0),
-      averageSalary: Number(result._avg.annualSalary || 0),
-      employeeCount: result._count.id
+      highestSalary: Number(result?._max?.annualSalary || 0),
+      lowestSalary: Number(result?._min?.annualSalary || 0),
+      averageSalary: Number(result?._avg?.annualSalary || 0),
+      employeeCount: Number(result?._count?.id || 0)
     };
   }
 
